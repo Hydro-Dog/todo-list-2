@@ -1,0 +1,104 @@
+import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+
+import type { ImageAsset } from '@/features/image-library/types/imageAsset';
+import { colors, radii, spacing } from '@/shared/ui/theme';
+import { formatBytes } from '@/shared/utils/format';
+
+/** Пропсы карточки изображения. */
+export interface ImageCardProps {
+  /** Изображение библиотеки. */
+  asset: ImageAsset;
+  /** Нажатие по карточке (открыть предпросмотр). */
+  onPress: (asset: ImageAsset) => void;
+  /** Нажатие по кнопке удаления. */
+  onDelete: (asset: ImageAsset) => void;
+}
+
+/**
+ * Карточка изображения в гриде библиотеки: круглое превью, имя, размер, удаление.
+ *
+ * @example
+ * <ImageCard asset={asset} onPress={openPreview} onDelete={confirmDelete} />
+ */
+export function ImageCard({ asset, onPress, onDelete }: ImageCardProps) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      onPress={() => onPress(asset)}
+      style={({ pressed }) => [styles.card, pressed && styles.cardPressed]}
+    >
+      <View style={styles.thumbWrapper}>
+        <Image source={{ uri: asset.localUri }} style={styles.thumb} resizeMode="cover" />
+      </View>
+      <Text style={styles.name} numberOfLines={1}>
+        {asset.name}
+      </Text>
+      <Text style={styles.meta}>{formatBytes(asset.sizeBytes)}</Text>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Удалить ${asset.name}`}
+        onPress={() => onDelete(asset)}
+        hitSlop={8}
+        style={styles.deleteButton}
+      >
+        <Text style={styles.deleteIcon}>✕</Text>
+      </Pressable>
+    </Pressable>
+  );
+}
+
+const THUMB_SIZE = 110;
+
+const styles = StyleSheet.create({
+  card: {
+    flex: 1,
+    alignItems: 'center',
+    backgroundColor: colors.surface,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: spacing.md,
+  },
+  cardPressed: {
+    backgroundColor: colors.surfaceElevated,
+  },
+  thumbWrapper: {
+    width: THUMB_SIZE,
+    height: THUMB_SIZE,
+    borderRadius: THUMB_SIZE / 2,
+    overflow: 'hidden',
+    backgroundColor: colors.background,
+    marginBottom: spacing.sm,
+  },
+  thumb: {
+    width: '100%',
+    height: '100%',
+  },
+  name: {
+    color: colors.textPrimary,
+    fontSize: 14,
+    fontWeight: '600',
+    maxWidth: '100%',
+  },
+  meta: {
+    color: colors.textSecondary,
+    fontSize: 12,
+    marginTop: spacing.xs,
+  },
+  deleteButton: {
+    position: 'absolute',
+    top: spacing.sm,
+    right: spacing.sm,
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.surfaceElevated,
+  },
+  deleteIcon: {
+    color: colors.textSecondary,
+    fontSize: 13,
+    lineHeight: 16,
+  },
+});

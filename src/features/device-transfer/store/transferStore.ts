@@ -1,0 +1,118 @@
+import { create } from 'zustand';
+
+import { createDeviceTransport } from '@/features/device-transfer/services/deviceTransport';
+import type { DeviceInfo, TransferStatus } from '@/features/device-transfer/types/transfer';
+import type { ImageAsset } from '@/features/image-library/types/imageAsset';
+import { getErrorMessage } from '@/shared/utils/format';
+
+/** Состояние подключения к устройству. */
+export type ConnectionState = 'disconnected' | 'connecting' | 'connected';
+
+/** Состояние и действия отправки изображения на устройство. */
+interface TransferState {
+  /** Текущий статус отправки. */
+  status: TransferStatus;
+  /** Прогресс передачи, 0–100. */
+  progress: number;
+  /** Текст последней ошибки отправки/подключения. */
+  error: string | null;
+  /** Найденные при сканировании устройства. */
+  devices: DeviceInfo[];
+  /** Идёт сканирование эфира. */
+  isScanning: boolean;
+  /** Состояние подключения. */
+  connectionState: ConnectionState;
+  /** Подключённое устройство. */
+  connectedDevice: DeviceInfo | null;
+
+  /** Запускает сканирование устройств. */
+  startScan: () => void;
+  /** Останавливает сканирование. */
+  stopScan: () => void;
+  /** Подключается к устройству из списка найденных. */
+  connectToDevice: (device: DeviceInfo) => Promise<void>;
+  /** Отключается от устройства. */
+  disconnect: () => Promise<void>;
+  /** Отправляет изображение на устройство (подключается при необходимости). */
+  sendImage: (asset: ImageAsset) => Promise<void>;
+  /** Сбрасывает статус отправки в idle (например, при уходе с экрана). */
+  resetTransfer: () => void;
+}
+
+/**
+ * Zustand-store отправки на устройство. Прячет транспорт за действиями —
+ * экраны не знают, BLE это или mock.
+ *
+ * @example
+ * const sendImage = useTransferStore((s) => s.sendImage);
+ * const progress = useTransferStore((s) => s.progress);
+ * await sendImage(asset);
+ */
+export const useTransferStore = create<TransferState>((set, get) => {
+  const transport = createDeviceTransport();
+
+  return {
+    status: 'idle',
+    progress: 0,
+    error: null,
+    devices: [],
+    isScanning: false,
+    connectionState: 'disconnected',
+    connectedDevice: null,
+
+    startScan: () => {
+      set({ devices: [], isScanning: true, error: null });
+      transport.startScan(
+        (device) =>
+          set((state) =>
+            state.devices.some((d) => d.id === device.id)
+              ? state
+              : { devices: [...state.devices, device] },
+          ),
+        (error) => set({ isScanning: false, error: getErrorMessage(error) }),
+      );
+    },
+
+    stopScan: () => {
+      transport.stopScan();
+      set({ isScanning: false });
+    },
+
+    connectToDevice: async (device) => {
+      get().stopScan();
+      set({ connectionState: 'connecting', error: null });
+      try {
+        transport.selectDevice(device);
+        await transport.connect();
+        set({ connectionState: 'connected', connectedDevice: transport.getConnectedDevice() ?? device });
+      } catch (error) {
+        set({ connectionState: 'disconnected', error: getErrorMessage(error) });
+      }
+    },
+
+    disconnect: async () => {
+      try {
+        await transport.disconnect();
+      } finally {
+        set({ connectionState: 'disconnected', connectedDevice: null });
+      }
+    },
+
+    sendImage: async (asset) => {
+      set({ status: 'preparing', progress: 0, error: null });
+      try {
+        await transport.sendImage(asset, (progress) => set({ status: 'sending', progress }));
+        set({
+          status: 'success',
+          progress: 100,
+          connectionState: 'connected',
+          connectedDevice: transport.getConnectedDevice(),
+        });
+      } catch (error) {
+        set({ status: 'error', error: getErrorMessage(error) });
+      }
+    },
+
+    resetTransfer: () => set({ status: 'idle', progress: 0, error: null }),
+  };
+});

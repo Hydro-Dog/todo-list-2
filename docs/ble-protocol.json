@@ -1,0 +1,107 @@
+{
+  "$schema_note": "Машиночитаемая спецификация BLE-протокола передачи изображения на Smart Emblem (ESP32-S3, дисплей 480x480). Источник истины для прошивки и приложения. Значения продублированы в src/shared/config/bleConfig.ts — менять синхронно.",
+  "version": "1.0.0",
+  "device": {
+    "mcu": "ESP32-S3",
+    "display": { "shape": "round", "width": 480, "height": 480 },
+    "advertising": {
+      "namePrefix": "SmartEmblem",
+      "advertisedServiceUuid": "e3b10001-c493-4b21-9a7e-d6c0a358e120"
+    }
+  },
+  "gatt": {
+    "service": {
+      "uuid": "e3b10001-c493-4b21-9a7e-d6c0a358e120",
+      "description": "Сервис передачи изображений"
+    },
+    "characteristics": [
+      {
+        "name": "control",
+        "uuid": "e3b10002-c493-4b21-9a7e-d6c0a358e120",
+        "properties": ["write", "notify"],
+        "description": "Команды от приложения (write with response) и подтверждения от устройства (notify)"
+      },
+      {
+        "name": "data",
+        "uuid": "e3b10003-c493-4b21-9a7e-d6c0a358e120",
+        "properties": ["write_without_response"],
+        "description": "Чанки полезной нагрузки изображения"
+      }
+    ]
+  },
+  "mtu": {
+    "requestedByApp": 512,
+    "chunkSizeFormula": "negotiatedMtu - 3",
+    "fallbackChunkSize": 180,
+    "note": "3 байта — заголовок ATT Write Command. На iOS MTU согласует система, приложение читает device.mtu."
+  },
+  "packets": {
+    "endianness": "little-endian",
+    "START": {
+      "direction": "app -> device",
+      "characteristic": "control",
+      "totalBytes": 10,
+      "layout": [
+        { "offset": 0, "size": 1, "type": "u8", "name": "cmd", "value": "0x01" },
+        { "offset": 1, "size": 4, "type": "u32le", "name": "payloadSize", "description": "Размер изображения в байтах" },
+        { "offset": 5, "size": 4, "type": "u32le", "name": "crc32", "description": "CRC32 (IEEE 802.3, полином 0xEDB88320) всей полезной нагрузки" },
+        { "offset": 9, "size": 1, "type": "u8", "name": "format", "description": "Формат полезной нагрузки", "values": { "0x01": "JPEG" } }
+      ]
+    },
+    "DATA_CHUNK": {
+      "direction": "app -> device",
+      "characteristic": "data",
+      "layout": [
+        { "offset": 0, "size": "1..chunkSize", "type": "bytes", "name": "payloadFragment", "description": "Очередной фрагмент изображения без какого-либо заголовка; порядок гарантируется последовательной записью" }
+      ]
+    },
+    "END": {
+      "direction": "app -> device",
+      "characteristic": "control",
+      "totalBytes": 1,
+      "layout": [
+        { "offset": 0, "size": 1, "type": "u8", "name": "cmd", "value": "0x02" }
+      ]
+    },
+    "ACK": {
+      "direction": "device -> app (notify)",
+      "characteristic": "control",
+      "totalBytes": 2,
+      "layout": [
+        { "offset": 0, "size": 1, "type": "u8", "name": "marker", "value": "0xA0" },
+        {
+          "offset": 1,
+          "size": 1,
+          "type": "u8",
+          "name": "status",
+          "values": {
+            "0x00": "OK — изображение принято, CRC сошёлся, выведено на дисплей",
+            "0x01": "CRC mismatch",
+            "0x02": "Размер не совпал с заявленным в START",
+            "0x03": "Неподдерживаемый формат",
+            "0x04": "Внутренняя ошибка устройства (декодирование/память)"
+          }
+        }
+      ]
+    }
+  },
+  "sequence": {
+    "description": "Последовательность передачи одного изображения",
+    "steps": [
+      "1. Приложение сканирует эфир по advertisedServiceUuid и подключается к устройству",
+      "2. discoverAllServicesAndCharacteristics, затем requestMTU(512) (Android)",
+      "3. Приложение подписывается на notify характеристики control",
+      "4. Приложение пишет START в control (write with response)",
+      "5. Приложение пишет чанки payload в data (write without response), размер чанка = MTU-3",
+      "6. Приложение пишет END в control",
+      "7. Устройство сверяет размер и CRC32, декодирует JPEG, выводит на дисплей",
+      "8. Устройство шлёт ACK [0xA0, status] через notify; таймаут ожидания на стороне приложения — 7000 мс",
+      "9. Любая команда START сбрасывает незавершённую предыдущую передачу"
+    ]
+  },
+  "futureExtensions": {
+    "note": "Зарезервировано на будущее, в MVP не используется",
+    "formats": { "0x02": "raw RGB565 (480*480*2 = 460800 байт)", "0x03": "GIF/анимация" },
+    "commands": { "0x10": "OTA firmware update (зарезервировано)" }
+  }
+}
