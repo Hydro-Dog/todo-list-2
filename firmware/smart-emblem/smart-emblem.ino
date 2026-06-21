@@ -17,6 +17,7 @@
 #include "config.h"
 #include "crc32.h"
 #include "display.h"
+#include "content.h"
 
 // ─────────────── Состояние приёма изображения ───────────────
 // START/чанки/END приходят последовательно в задаче BLE-хоста, поэтому отдельная
@@ -74,7 +75,7 @@ static void handleStart(const uint8_t *data, size_t len) {
   Serial.printf("[START] size=%u crc=0x%08X fmt=0x%02X\n",
                 (unsigned)imgExpected, imgExpectedCrc, imgFormat);
 
-  if (imgFormat != FMT_JPEG) {
+  if (imgFormat != FMT_JPEG && imgFormat != FMT_MJPEG) {
     sendAck(ACK_FORMAT);
     return;
   }
@@ -131,7 +132,14 @@ static void handleEnd() {
     return;
   }
 
-  const bool ok = display::drawJpeg(imgBuffer, imgReceived);
+  // Сохраняем во flash и делаем активным. content::store ПЕРЕНИМАЕТ буфер —
+  // обнуляем imgBuffer, чтобы resetReception его не освободил. Отрисовка/прокрутка
+  // произойдёт в content::tick() (loop), вне BLE-задачи.
+  const uint8_t type = (imgFormat == FMT_MJPEG) ? content::TYPE_MJPEG : content::TYPE_JPEG;
+  const bool ok = content::store(imgBuffer, imgReceived, type);
+  if (ok) {
+    imgBuffer = nullptr; // владение передано content
+  }
   sendAck(ok ? ACK_OK : ACK_INTERNAL);
   resetReception();
 }
@@ -189,8 +197,11 @@ void setup() {
 
   if (!display::begin()) {
     Serial.println("[Display] init FAILED — проверьте подключение/тайминги (README)");
+  } else if (content::begin()) {
+    // Есть сохранённый контент во flash — он покажется/закрутится в loop (content::tick).
+    Serial.println("[Content] восстановлен из flash");
   } else {
-    display::showSplash(); // цветовой тест + заставка (если дисплей включён)
+    display::showSplash(); // контента нет — стартовая заставка
   }
 
   // BLE GATT-сервер.
@@ -222,6 +233,8 @@ void setup() {
 }
 
 void loop() {
-  // Вся работа — в BLE-колбэках. Главный цикл свободен.
-  delay(100);
+  // Приём — в BLE-колбэках. Здесь крутим контент: картинку рисуем один раз,
+  // анимацию прокручиваем по расписанию fps (content сам гейтит по времени).
+  content::tick();
+  delay(5);
 }

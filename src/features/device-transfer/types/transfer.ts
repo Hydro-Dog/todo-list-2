@@ -54,6 +54,12 @@ export interface DeviceTransport {
    */
   sendImage(asset: ImageAsset, onProgress?: ProgressCallback): Promise<void>;
   /**
+   * Отправляет анимацию (MJPEG-контейнер из кадров) на устройство.
+   * @param asset Ассет-анимация из библиотеки.
+   * @param onProgress Прогресс передачи 0–100.
+   */
+  sendAnimation(asset: ImageAsset, onProgress?: ProgressCallback): Promise<void>;
+  /**
    * Устанавливает яркость подсветки дисплея (0–100). Требует подключения.
    * @param level Яркость 0–100.
    */

@@ -42,8 +42,11 @@ extern uint8_t LCD_Backlight;
 #define ESP_PANEL_LCD_RGB_PCLK_ACTIVE_NEG         (0)     // 0: rising edge, 1: falling edge
 #define ESP_PANEL_LCD_RGB_DATA_WIDTH              (16)
 #define ESP_PANEL_LCD_RGB_PIXEL_BITS              (16)    // 24 | 16
-#define ESP_PANEL_LCD_RGB_FRAME_BUF_NUM           (1)     // 1/2/3
-#define ESP_PANEL_LCD_RGB_BOUNCE_BUF_SIZE         (10 * ESP_PANEL_LCD_HEIGHT)     // Bounce buffer size in bytes. This function is used to avoid screen drift.
+#define ESP_PANEL_LCD_RGB_FRAME_BUF_NUM           (2)     // 2 = двойная буферизация: декод в задний буфер + своп без копии
+// Bounce-буфер ОБЯЗАТЕЛЕН против глитчей/дрейфа: развязывает чтение кадра DMA-панелью
+// от задержек PSRAM при тяжёлом декоде. Размер в px; width*height = size*N (N чётное).
+// При глитчах можно увеличить (20*/40* HEIGHT), ценой внутренней RAM.
+#define ESP_PANEL_LCD_RGB_BOUNCE_BUF_SIZE         (20 * ESP_PANEL_LCD_HEIGHT)
                                                           // To enable the bounce buffer, set it to a non-zero value. Typically set to `ESP_PANEL_LCD_WIDTH * 10`
                                                           // The size of the Bounce Buffer must satisfy `width_of_lcd * height_of_lcd = size_of_buffer * N`,
                                                           // where N is an even number.

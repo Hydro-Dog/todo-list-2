@@ -53,7 +53,9 @@
 - **Board:** `ESP32S3 Dev Module`
 - **PSRAM:** `OPI PSRAM` ← обязательно (буфер изображения живёт в PSRAM)
 - **Flash Size:** `16MB (128Mb)`
-- **Partition Scheme:** `16M Flash (3MB APP/9.9MB FATFS)` (или любой с APP ≥ 3 МБ)
+- **Partition Scheme:** `16M Flash (3MB APP/9.9MB FATFS)` ← обязательно с **FATFS**:
+  контент (картинка/анимация) хранится во flash через `FFat` и переживает перезагрузку.
+  Схемы без FATFS (напр. Huge APP/SPIFFS) не подойдут — `FFat.begin` не смонтируется.
 - **USB CDC On Boot:** `Enabled` (чтобы работал Serial Monitor по USB-C)
 - **Upload Speed:** `921600`
 - **Port:** ваш `/dev/cu.wchusbserial*`

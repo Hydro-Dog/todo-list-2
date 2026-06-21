@@ -1,10 +1,15 @@
 import * as ImagePicker from 'expo-image-picker';
 
 import { imageMetadataRepository } from '@/features/image-library/services/imageMetadataRepository';
-import type { ImageAsset } from '@/features/image-library/types/imageAsset';
+import { isAnimation, type ImageAsset } from '@/features/image-library/types/imageAsset';
+import { appConfig } from '@/shared/config/appConfig';
 import { fileStorageService } from '@/shared/filesystem/fileStorageService';
 import { imageProcessingService } from '@/shared/image-processing/imageProcessingService';
 import { createId } from '@/shared/utils/id';
+import {
+  animationProcessingService,
+  type PrepareProgressCallback,
+} from '@/shared/video-processing/animationProcessingService';
 
 /**
  * Доменный сервис библиотеки изображений: оркестрирует выбор из галереи,
@@ -64,9 +69,61 @@ export const imageLibraryService = {
     return asset;
   },
 
-  /** Удаляет изображение: и файл, и запись метаданных. */
+  /**
+   * Полный сценарий добавления анимации: видео-пикер → нарезка кадров →
+   * подготовка 480×480 JPEG → сохранение кадров → запись метаданных.
+   * @param onProgress Прогресс подготовки кадров 0–100 (этап долгий).
+   * @returns Добавленный ассет-анимация или `null`, если выбор отменён.
+   */
+  async addAnimationFromGallery(onProgress?: PrepareProgressCallback): Promise<ImageAsset | null> {
+    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!permission.granted) {
+      throw new Error('Нет доступа к галерее. Разрешите доступ к видео в настройках.');
+    }
+
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['videos'],
+      quality: 1,
+    });
+    if (result.canceled || result.assets.length === 0) {
+      return null;
+    }
+
+    const picked = result.assets[0];
+    const id = createId();
+    const prepared = await animationProcessingService.prepareAnimation(
+      picked.uri,
+      picked.duration ?? 0,
+      id,
+      onProgress,
+    );
+    if (prepared.frameCount === 0) {
+      throw new Error('Не удалось извлечь кадры из видео');
+    }
+
+    const asset: ImageAsset = {
+      id,
+      name: picked.fileName ?? `anim-${id.slice(0, 8)}`,
+      localUri: prepared.posterUri,
+      width: appConfig.displaySize,
+      height: appConfig.displaySize,
+      createdAt: new Date().toISOString(),
+      kind: 'animation',
+      framesDir: prepared.framesDir,
+      frameCount: prepared.frameCount,
+      fps: prepared.fps,
+    };
+    await imageMetadataRepository.add(asset);
+    return asset;
+  },
+
+  /** Удаляет ассет: файлы (для анимации — всю папку кадров) и запись метаданных. */
   async removeImage(asset: ImageAsset): Promise<void> {
-    fileStorageService.deleteImage(asset.localUri);
+    if (isAnimation(asset) && asset.framesDir) {
+      fileStorageService.deleteAnimation(asset.framesDir); // постер лежит внутри папки
+    } else {
+      fileStorageService.deleteImage(asset.localUri);
+    }
     await imageMetadataRepository.remove(asset.id);
   },
 };

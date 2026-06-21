@@ -22,9 +22,12 @@ import { colors, spacing } from '@/shared/ui/theme';
 export function ImageLibraryScreen({ navigation }: RootStackScreenProps<Routes.ImageLibrary>) {
   const assets = useImageLibraryStore((s) => s.assets);
   const isAdding = useImageLibraryStore((s) => s.isAdding);
+  const isPreparingAnimation = useImageLibraryStore((s) => s.isPreparingAnimation);
+  const animationProgress = useImageLibraryStore((s) => s.animationProgress);
   const error = useImageLibraryStore((s) => s.error);
   const loadLibrary = useImageLibraryStore((s) => s.loadLibrary);
   const addImage = useImageLibraryStore((s) => s.addImage);
+  const addAnimation = useImageLibraryStore((s) => s.addAnimation);
   const removeImage = useImageLibraryStore((s) => s.removeImage);
   const selectAsset = useImageLibraryStore((s) => s.selectAsset);
   const clearError = useImageLibraryStore((s) => s.clearError);
@@ -96,12 +99,31 @@ export function ImageLibraryScreen({ navigation }: RootStackScreenProps<Routes.I
         ListEmptyComponent={<EmptyLibrary />}
         showsVerticalScrollIndicator={false}
       />
-      <AppButton title="Add image" onPress={() => void addImage()} loading={isAdding} />
+      <View style={styles.actions}>
+        <View style={styles.actionButton}>
+          <AppButton title="Add image" onPress={() => void addImage()} loading={isAdding} />
+        </View>
+        <View style={styles.actionButton}>
+          <AppButton
+            title={isPreparingAnimation ? `Подготовка ${animationProgress}%` : 'Add video'}
+            variant="ghost"
+            onPress={() => void addAnimation()}
+            disabled={isPreparingAnimation}
+          />
+        </View>
+      </View>
     </ScreenContainer>
   );
 }
 
 const styles = StyleSheet.create({
+  actions: {
+    flexDirection: 'row',
+    gap: spacing.md,
+  },
+  actionButton: {
+    flex: 1,
+  },
   column: {
     gap: spacing.md,
   },

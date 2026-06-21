@@ -18,14 +18,46 @@ namespace display {
 
 static JPEGDEC jpeg;
 
-// Колбэк JPEGDEC: каждый декодированный блок отправляем на панель.
-// LCD_addWindow внутри делает Xend/Yend эксклюзивными (+1), поэтому передаём правый/нижний край -1.
+// Двойная буферизация: панель владеет двумя фреймбуферами (num_fbs=2). Декодируем
+// кадр в ЗАДНИЙ (невидимый) буфер, затем draw_bitmap с его указателем = своп без
+// копии. Это убирает отдельный draw (~100мс) — ключ к fps на RGB-панели.
+static uint16_t *fb[2] = {nullptr, nullptr};
+static int backIdx = 1;        // в какой буфер сейчас декодируем (изначально не тот, что на экране)
+static uint16_t *decodeTarget = nullptr; // цель текущего декода (для onJpegDraw)
+
+// Scratch во внутренней RAM: декод из internal RAM заметно быстрее, чем из PSRAM.
+static uint8_t *jpegScratch = nullptr;
+static size_t jpegScratchCap = 0;
+// Предел кадра для копии во внутреннюю RAM (крупнее — декод из PSRAM как fallback).
+static const size_t INTERNAL_SCRATCH_MAX = 96 * 1024;
+
+// Тайминги последнего кадра, мкс (для измерения fps).
+static uint32_t g_decodeUs = 0;
+static uint32_t g_drawUs = 0;
+
+// Колбэк JPEGDEC: копируем декодированный блок в задний фреймбуфер (decodeTarget).
 static int onJpegDraw(JPEGDRAW *block) {
-  LCD_addWindow(block->x, block->y,
-                block->x + block->iWidthUsed - 1,
-                block->y + block->iHeight - 1,
-                (uint8_t *)block->pPixels);
+  if (!decodeTarget) return 0;
+  const int cols = block->iWidthUsed;
+  for (int row = 0; row < block->iHeight; row++) {
+    const int y = block->y + row;
+    if (y >= ESP_PANEL_LCD_HEIGHT) break;
+    const uint16_t *src = block->pPixels + (size_t)row * block->iWidth;
+    uint16_t *dst = decodeTarget + (size_t)y * ESP_PANEL_LCD_WIDTH + block->x;
+    memcpy(dst, src, (size_t)cols * sizeof(uint16_t));
+  }
   return 1; // продолжать
+}
+
+// Получает указатели обоих фреймбуферов панели (после LCD_Init).
+static bool ensureFrameBuffers() {
+  if (fb[0] && fb[1]) return true;
+  const esp_err_t err = esp_lcd_rgb_panel_get_frame_buffer(panel_handle, 2, (void **)&fb[0], (void **)&fb[1]);
+  if (err != ESP_OK || !fb[0] || !fb[1]) {
+    Serial.printf("[Display] get_frame_buffer failed (err=%d)\n", (int)err);
+    return false;
+  }
+  return true;
 }
 
 bool begin() {
@@ -72,13 +104,45 @@ void showSplash() {
 }
 
 bool drawJpeg(const uint8_t *data, size_t len) {
-  if (!jpeg.openRAM(const_cast<uint8_t *>(data), len, onJpegDraw)) {
+  if (!ensureFrameBuffers()) {
+    return false;
+  }
+  decodeTarget = fb[backIdx]; // декодируем в задний (невидимый) буфер
+
+  // Декодируем из внутренней RAM, если кадр влезает в scratch (быстрее, чем из PSRAM).
+  const uint8_t *src = data;
+  if (len <= INTERNAL_SCRATCH_MAX) {
+    if (jpegScratchCap < len) {
+      if (jpegScratch) heap_caps_free(jpegScratch);
+      jpegScratch = (uint8_t *)heap_caps_malloc(len, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+      jpegScratchCap = jpegScratch ? len : 0;
+    }
+    if (jpegScratch) {
+      memcpy(jpegScratch, data, len);
+      src = jpegScratch;
+    }
+  }
+
+  const uint32_t t0 = micros();
+  if (!jpeg.openRAM(const_cast<uint8_t *>(src), len, onJpegDraw)) {
     return false;
   }
   jpeg.setPixelType(RGB565_LITTLE_ENDIAN); // порядок байт RGB565 (BIG↔LITTLE если цвета не те)
   const int ok = jpeg.decode(0, 0, 0);
   jpeg.close();
+  const uint32_t t1 = micros();
+  // Своп: указатель совпадает с фреймбуфером панели → без копии, ждём vsync.
+  esp_lcd_panel_draw_bitmap(panel_handle, 0, 0, ESP_PANEL_LCD_WIDTH, ESP_PANEL_LCD_HEIGHT, fb[backIdx]);
+  backIdx ^= 1; // следующий кадр — в другой буфер
+  const uint32_t t2 = micros();
+  g_decodeUs = t1 - t0;
+  g_drawUs = t2 - t1;
   return ok == 1;
+}
+
+void frameTimingMicros(uint32_t &decodeOut, uint32_t &drawOut) {
+  decodeOut = g_decodeUs;
+  drawOut = g_drawUs;
 }
 
 void setBrightness(uint8_t level) {
@@ -104,6 +168,11 @@ void fillScreen(uint16_t /*color565*/) {}
 bool drawJpeg(const uint8_t * /*data*/, size_t /*len*/) {
   Serial.println("[Display] disabled — JPEG получен, но не отображён");
   return true;
+}
+
+void frameTimingMicros(uint32_t &decodeOut, uint32_t &drawOut) {
+  decodeOut = 0;
+  drawOut = 0;
 }
 
 void setBrightness(uint8_t level) {

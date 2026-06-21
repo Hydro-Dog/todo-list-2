@@ -44,6 +44,8 @@ export const bleProtocol = {
   ackMarker: 0xa0,
   /** Статус ACK: успех. */
   ackOk: 0x00,
-  /** Формат полезной нагрузки: JPEG. */
+  /** Формат полезной нагрузки: одиночный JPEG. */
   formatJpeg: 0x01,
+  /** Формат полезной нагрузки: MJPEG-контейнер (зацикленная анимация). */
+  formatMjpeg: 0x04,
 } as const;

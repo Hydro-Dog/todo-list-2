@@ -1,32 +1,51 @@
 /**
- * Изображение в локальной библиотеке приложения.
- * Хранится уже подготовленная под устройство версия (480×480 JPEG),
- * оригинал не сохраняется.
+ * Тип ассета библиотеки: статичная картинка или зацикленная анимация (видео).
+ */
+export type AssetKind = 'image' | 'animation';
+
+/**
+ * Ассет локальной библиотеки: картинка или анимация.
+ * Хранится уже подготовленная под устройство версия (480×480 JPEG).
+ * Для анимации кадры лежат отдельными файлами в `framesDir`, а `localUri` —
+ * постер (кадр 0) для превью/карточки. Контейнер MJPEG собирается при отправке.
  *
  * @example
- * const asset: ImageAsset = {
- *   id: 'b3c1…',
- *   name: 'logo.jpg',
- *   localUri: 'file:///…/images/b3c1….jpg',
- *   width: 480,
- *   height: 480,
- *   sizeBytes: 42137,
- *   createdAt: '2026-06-11T10:00:00.000Z',
- * };
+ * // картинка
+ * const img: ImageAsset = { id, name, localUri, width: 480, height: 480, createdAt };
+ * // анимация
+ * const anim: ImageAsset = { ...img, kind: 'animation', framesDir, frameCount: 30, fps: 10 };
  */
 export interface ImageAsset {
   /** Уникальный идентификатор записи. */
   id: string;
   /** Отображаемое имя (из исходного файла). */
   name: string;
-  /** URI подготовленного файла в постоянном хранилище приложения. */
+  /** URI подготовленного файла (картинка или постер анимации) в хранилище. */
   localUri: string;
   /** Ширина подготовленного изображения, px. */
   width: number;
   /** Высота подготовленного изображения, px. */
   height: number;
-  /** Размер файла в байтах (если известен). */
+  /** Размер в байтах (картинка — файл; анимация — суммарно кадры, если известно). */
   sizeBytes?: number;
   /** Дата добавления в ISO-формате. */
   createdAt: string;
+  /** Тип ассета. Отсутствие поля трактуется как `'image'` (обратная совместимость). */
+  kind?: AssetKind;
+  /** Анимация: папка с кадрами `frame_000.jpg…` в хранилище. */
+  framesDir?: string;
+  /** Анимация: число кадров. */
+  frameCount?: number;
+  /** Анимация: частота воспроизведения, кадр/с. */
+  fps?: number;
+}
+
+/**
+ * Является ли ассет анимацией.
+ *
+ * @example
+ * if (isAnimation(asset)) playFrames(asset);
+ */
+export function isAnimation(asset: ImageAsset): boolean {
+  return asset.kind === 'animation';
 }

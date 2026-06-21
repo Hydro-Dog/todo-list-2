@@ -57,4 +57,44 @@ export const fileStorageService = {
       file.delete();
     }
   },
+
+  /** Имя файла кадра анимации по индексу: `frame_007.jpg`. */
+  frameFileName(index: number): string {
+    return `frame_${String(index).padStart(3, '0')}.jpg`;
+  },
+
+  /**
+   * Сохраняет один кадр анимации в постоянную папку `images/anim_<animId>/`.
+   * @param sourceUri URI подготовленного кадра (из кэша).
+   * @param animId Идентификатор анимации.
+   * @param index Порядковый номер кадра.
+   * @returns URI сохранённого кадра.
+   */
+  async saveAnimationFrame(sourceUri: string, animId: string, index: number): Promise<string> {
+    const dir = new Directory(imagesDirectory, `anim_${animId}`);
+    if (!dir.exists) {
+      dir.create({ intermediates: true });
+    }
+    const destination = new File(dir, this.frameFileName(index));
+    await new File(sourceUri).copy(destination);
+    return destination.uri;
+  },
+
+  /** URI папки кадров анимации (`images/anim_<animId>/`). */
+  animationDirUri(animId: string): string {
+    return new Directory(imagesDirectory, `anim_${animId}`).uri;
+  },
+
+  /** URI конкретного кадра по индексу. */
+  animationFrameUri(framesDir: string, index: number): string {
+    return new File(new Directory(framesDir), this.frameFileName(index)).uri;
+  },
+
+  /** Удаляет папку анимации со всеми кадрами. Отсутствие — не ошибка. */
+  deleteAnimation(framesDir: string): void {
+    const dir = new Directory(framesDir);
+    if (dir.exists) {
+      dir.delete();
+    }
+  },
 };

@@ -1,0 +1,7 @@
+{
+  "name": "expo-video-frames",
+  "version": "0.1.0",
+  "description": "Извлечение реальных кадров видео (не keyframe) для подготовки анимаций",
+  "main": "index.ts",
+  "private": true
+}

@@ -2,7 +2,7 @@ import { create } from 'zustand';
 
 import { createDeviceTransport } from '@/features/device-transfer/services/deviceTransport';
 import type { DeviceInfo, TransferStatus } from '@/features/device-transfer/types/transfer';
-import type { ImageAsset } from '@/features/image-library/types/imageAsset';
+import { isAnimation, type ImageAsset } from '@/features/image-library/types/imageAsset';
 import { getErrorMessage } from '@/shared/utils/format';
 import { throttle } from '@/shared/utils/throttle';
 
@@ -36,8 +36,8 @@ interface TransferState {
   connectToDevice: (device: DeviceInfo) => Promise<void>;
   /** Отключается от устройства. */
   disconnect: () => Promise<void>;
-  /** Отправляет изображение на устройство (подключается при необходимости). */
-  sendImage: (asset: ImageAsset) => Promise<void>;
+  /** Отправляет ассет (картинку или анимацию) на устройство; диспатч по `kind`. */
+  sendAsset: (asset: ImageAsset) => Promise<void>;
   /** Меняет яркость дисплея (0–100): обновляет UI сразу, на устройство шлёт троттлено. */
   setBrightness: (level: number) => void;
   /** Сбрасывает статус отправки в idle (например, при уходе с экрана). */
@@ -114,10 +114,15 @@ export const useTransferStore = create<TransferState>((set, get) => {
       }
     },
 
-    sendImage: async (asset) => {
+    sendAsset: async (asset) => {
       set({ status: 'preparing', progress: 0, error: null });
+      const onProgress = (progress: number) => set({ status: 'sending', progress });
       try {
-        await transport.sendImage(asset, (progress) => set({ status: 'sending', progress }));
+        if (isAnimation(asset)) {
+          await transport.sendAnimation(asset, onProgress);
+        } else {
+          await transport.sendImage(asset, onProgress);
+        }
         set({
           status: 'success',
           progress: 100,

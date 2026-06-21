@@ -15,6 +15,7 @@
     "expo-image-manipulator": "~56.0.18",
     "expo-image-picker": "~56.0.17",
     "expo-status-bar": "~56.0.4",
+    "expo-video-thumbnails": "~56.0.3",
     "react": "19.2.3",
     "react-native": "0.85.3",
     "react-native-ble-plx": "^3.5.1",

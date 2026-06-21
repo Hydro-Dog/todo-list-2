@@ -45,7 +45,7 @@
         { "offset": 0, "size": 1, "type": "u8", "name": "cmd", "value": "0x01" },
         { "offset": 1, "size": 4, "type": "u32le", "name": "payloadSize", "description": "Размер изображения в байтах" },
         { "offset": 5, "size": 4, "type": "u32le", "name": "crc32", "description": "CRC32 (IEEE 802.3, полином 0xEDB88320) всей полезной нагрузки" },
-        { "offset": 9, "size": 1, "type": "u8", "name": "format", "description": "Формат полезной нагрузки", "values": { "0x01": "JPEG" } }
+        { "offset": 9, "size": 1, "type": "u8", "name": "format", "description": "Формат полезной нагрузки", "values": { "0x01": "JPEG (одиночный кадр)", "0x04": "MJPEG (контейнер кадров, зацикленная анимация)" } }
       ]
     },
     "DATA_CHUNK": {
@@ -104,14 +104,28 @@
       "4. Приложение пишет START в control (write with response)",
       "5. Приложение пишет чанки payload в data (write without response), размер чанка = MTU-3",
       "6. Приложение пишет END в control",
-      "7. Устройство сверяет размер и CRC32, декодирует JPEG, выводит на дисплей",
-      "8. Устройство шлёт ACK [0xA0, status] через notify; таймаут ожидания на стороне приложения — 7000 мс",
+      "7. Устройство сверяет размер и CRC32; при format=JPEG показывает кадр, при format=MJPEG запускает зацикленное воспроизведение",
+      "8. Устройство сохраняет контент во flash (переживает перезагрузку) и шлёт ACK [0xA0, status] через notify; таймаут на стороне приложения — 7000 мс",
       "9. Любая команда START сбрасывает незавершённую предыдущую передачу"
     ]
   },
+  "mjpegContainer": {
+    "description": "Полезная нагрузка при format=0x04 (MJPEG): зацикленная анимация из JPEG-кадров 480x480. CRC32 в START считается по всему контейнеру.",
+    "endianness": "little-endian",
+    "header": [
+      { "offset": 0, "size": 1, "type": "u8", "name": "version", "value": "0x01" },
+      { "offset": 1, "size": 1, "type": "u8", "name": "fps", "description": "Частота воспроизведения, кадр/с" },
+      { "offset": 2, "size": 2, "type": "u16le", "name": "frameCount", "description": "Число кадров" }
+    ],
+    "frame": [
+      { "size": 4, "type": "u32le", "name": "frameSize", "description": "Размер JPEG-кадра в байтах" },
+      { "size": "frameSize", "type": "bytes", "name": "jpeg", "description": "JPEG-кадр 480x480" }
+    ],
+    "note": "Кадры идут подряд сразу после заголовка, в порядке воспроизведения; устройство крутит их по кругу с задержкой 1000/fps мс."
+  },
   "futureExtensions": {
     "note": "Зарезервировано на будущее, в MVP не используется",
-    "formats": { "0x02": "raw RGB565 (480*480*2 = 460800 байт)", "0x03": "GIF/анимация" },
+    "formats": { "0x02": "raw RGB565 (480*480*2 = 460800 байт)", "0x03": "GIF" },
     "commands": { "0x10": "OTA firmware update (зарезервировано)" }
   }
 }

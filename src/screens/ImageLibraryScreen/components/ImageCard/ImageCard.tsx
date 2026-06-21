@@ -1,6 +1,6 @@
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 
-import type { ImageAsset } from '@/features/image-library/types/imageAsset';
+import { isAnimation, type ImageAsset } from '@/features/image-library/types/imageAsset';
 import { colors, radii, spacing } from '@/shared/ui/theme';
 import { formatBytes } from '@/shared/utils/format';
 
@@ -29,11 +29,18 @@ export function ImageCard({ asset, onPress, onDelete }: ImageCardProps) {
     >
       <View style={styles.thumbWrapper}>
         <Image source={{ uri: asset.localUri }} style={styles.thumb} resizeMode="cover" />
+        {isAnimation(asset) && (
+          <View style={styles.animationBadge}>
+            <Text style={styles.animationBadgeText}>▶ {asset.frameCount ?? 0}</Text>
+          </View>
+        )}
       </View>
       <Text style={styles.name} numberOfLines={1}>
         {asset.name}
       </Text>
-      <Text style={styles.meta}>{formatBytes(asset.sizeBytes)}</Text>
+      <Text style={styles.meta}>
+        {isAnimation(asset) ? `Анимация · ${asset.fps ?? 10} fps` : formatBytes(asset.sizeBytes)}
+      </Text>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`Удалить ${asset.name}`}
@@ -73,6 +80,20 @@ const styles = StyleSheet.create({
   thumb: {
     width: '100%',
     height: '100%',
+  },
+  animationBadge: {
+    position: 'absolute',
+    bottom: 10,
+    alignSelf: 'center',
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 2,
+    borderRadius: radii.sm,
+    backgroundColor: 'rgba(0,0,0,0.6)',
+  },
+  animationBadgeText: {
+    color: colors.textPrimary,
+    fontSize: 11,
+    fontWeight: '600',
   },
   name: {
     color: colors.textPrimary,

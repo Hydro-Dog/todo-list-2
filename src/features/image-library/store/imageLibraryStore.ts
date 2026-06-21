@@ -14,6 +14,10 @@ interface ImageLibraryState {
   isLoading: boolean;
   /** Идёт добавление нового изображения. */
   isAdding: boolean;
+  /** Идёт подготовка анимации (нарезка кадров). */
+  isPreparingAnimation: boolean;
+  /** Прогресс подготовки анимации, 0–100. */
+  animationProgress: number;
   /** Текст последней ошибки (показывается в UI). */
   error: string | null;
 
@@ -21,6 +25,8 @@ interface ImageLibraryState {
   loadLibrary: () => Promise<void>;
   /** Добавляет изображение из галереи. Возвращает добавленный asset или null при отмене. */
   addImage: () => Promise<ImageAsset | null>;
+  /** Добавляет анимацию из видео. Возвращает добавленный asset или null при отмене. */
+  addAnimation: () => Promise<ImageAsset | null>;
   /** Удаляет изображение из библиотеки. */
   removeImage: (assetId: string) => Promise<void>;
   /** Выбирает изображение (null — сброс выбора). */
@@ -43,6 +49,8 @@ export const useImageLibraryStore = create<ImageLibraryState>((set, get) => ({
   selectedAssetId: null,
   isLoading: false,
   isAdding: false,
+  isPreparingAnimation: false,
+  animationProgress: 0,
   error: null,
 
   loadLibrary: async () => {
@@ -67,6 +75,24 @@ export const useImageLibraryStore = create<ImageLibraryState>((set, get) => ({
       return asset;
     } catch (error) {
       set({ error: getErrorMessage(error), isAdding: false });
+      return null;
+    }
+  },
+
+  addAnimation: async () => {
+    set({ isPreparingAnimation: true, animationProgress: 0, error: null });
+    try {
+      const asset = await imageLibraryService.addAnimationFromGallery((progress) =>
+        set({ animationProgress: progress }),
+      );
+      if (asset) {
+        set((state) => ({ assets: [asset, ...state.assets], isPreparingAnimation: false }));
+      } else {
+        set({ isPreparingAnimation: false });
+      }
+      return asset;
+    } catch (error) {
+      set({ error: getErrorMessage(error), isPreparingAnimation: false });
       return null;
     }
   },

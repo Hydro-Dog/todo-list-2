@@ -1,0 +1,9 @@
+{
+  "platforms": ["android", "ios"],
+  "android": {
+    "modules": ["expo.modules.videoframes.VideoFramesModule"]
+  },
+  "ios": {
+    "modules": ["VideoFramesModule"]
+  }
+}

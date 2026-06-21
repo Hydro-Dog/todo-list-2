@@ -8,6 +8,11 @@ export interface CircularImagePreviewProps {
   uri: string;
   /** Диаметр круга, px. */
   size: number;
+  /**
+   * Длительность fade-in при смене картинки, мс (Android). Для покадровой анимации
+   * передавайте `0` — иначе каждый кадр «проявляется» ~300мс и выглядит смазанно.
+   */
+  fadeDuration?: number;
 }
 
 /**
@@ -17,7 +22,7 @@ export interface CircularImagePreviewProps {
  * @example
  * <CircularImagePreview uri={asset.localUri} size={280} />
  */
-export function CircularImagePreview({ uri, size }: CircularImagePreviewProps) {
+export function CircularImagePreview({ uri, size, fadeDuration }: CircularImagePreviewProps) {
   const bezelSize = size + 16;
   return (
     <View
@@ -27,7 +32,12 @@ export function CircularImagePreview({ uri, size }: CircularImagePreviewProps) {
       ]}
     >
       <View style={[styles.screen, { width: size, height: size, borderRadius: size / 2 }]}>
-        <Image source={{ uri }} style={styles.image} resizeMode="cover" />
+        <Image
+          source={{ uri }}
+          style={styles.image}
+          resizeMode="cover"
+          fadeDuration={fadeDuration}
+        />
       </View>
     </View>
   );

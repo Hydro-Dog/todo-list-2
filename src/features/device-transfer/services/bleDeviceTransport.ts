@@ -8,10 +8,20 @@ import type {
   ProgressCallback,
 } from '@/features/device-transfer/types/transfer';
 import type { ImageAsset } from '@/features/image-library/types/imageAsset';
-import { bleConfig } from '@/shared/config/bleConfig';
+import { bleConfig, bleProtocol } from '@/shared/config/bleConfig';
 import { fileStorageService } from '@/shared/filesystem/fileStorageService';
 import { base64ToBytes, bytesToBase64 } from '@/shared/utils/binary';
 import { crc32 } from '@/shared/utils/crc32';
+import { withTimeout } from '@/shared/utils/withTimeout';
+import { buildAnimationPayload } from '@/shared/video-processing/animationPayload';
+
+/** ACK устройства + способ отписаться от notify. */
+interface AckSubscription {
+  /** Резолвится, когда придёт ACK (без внутреннего таймаута). */
+  wait: Promise<{ ok: boolean; statusCode: number }>;
+  /** Снимает подписку на notify. */
+  cancel: () => void;
+}
 
 /** Префикс логов транспорта. */
 const LOG = '[BleTransport]';
@@ -134,28 +144,52 @@ export class BleDeviceTransport implements DeviceTransportWithScan {
   }
 
   async sendImage(asset: ImageAsset, onProgress?: ProgressCallback): Promise<void> {
+    const payload = await fileStorageService.readImageBytes(asset.localUri);
+    await this.sendPayload(payload, bleProtocol.formatJpeg, onProgress);
+  }
+
+  async sendAnimation(asset: ImageAsset, onProgress?: ProgressCallback): Promise<void> {
+    const payload = await buildAnimationPayload(asset);
+    await this.sendPayload(payload, bleProtocol.formatMjpeg, onProgress);
+  }
+
+  /**
+   * Общая отправка полезной нагрузки: START(format) → чанки в data → END → ожидание ACK.
+   * Используется и картинкой (JPEG), и анимацией (MJPEG-контейнер).
+   */
+  private async sendPayload(
+    payload: Uint8Array,
+    format: number,
+    onProgress?: ProgressCallback,
+  ): Promise<void> {
     await this.connect();
     const device = this.connectedDevice;
     if (!device) {
       throw new Error('Устройство не подключено');
     }
 
-    const payload = await fileStorageService.readImageBytes(asset.localUri);
     const checksum = crc32(payload);
     const chunkSize = device.mtu > 23 ? device.mtu - 3 : bleConfig.fallbackChunkSize;
     const chunks = transferProtocol.splitIntoChunks(payload, chunkSize);
 
     console.log(LOG, 'START', {
-      asset: asset.name,
+      format: `0x${format.toString(16)}`,
       payloadBytes: payload.length,
       crc32: checksum.toString(16),
       chunkSize,
       chunks: chunks.length,
     });
 
-    const ackPromise = this.waitForAck(device);
+    // Подписываемся на ACK заранее (чтобы не пропустить notify), но таймаут
+    // отсчитываем ТОЛЬКО от END — иначе на долгой заливке анимации (30–60 c)
+    // 7-секундный таймер срабатывает посреди передачи чанков.
+    const ack = this.subscribeAck(device);
+    ack.wait.catch(() => undefined); // не даём «висячему» reject стать unhandled
     try {
-      await this.writeControl(device, transferProtocol.buildStartPacket(payload.length, checksum));
+      await this.writeControl(
+        device,
+        transferProtocol.buildStartPacket(payload.length, checksum, format),
+      );
 
       onProgress?.(0);
       let sentBytes = 0;
@@ -172,15 +206,17 @@ export class BleDeviceTransport implements DeviceTransportWithScan {
       await this.writeControl(device, transferProtocol.buildEndPacket());
       console.log(LOG, 'END, waiting for ACK');
 
-      const ack = await ackPromise;
-      if (!ack.ok) {
-        throw new Error(`Устройство отклонило изображение (код 0x${ack.statusCode.toString(16)})`);
+      const result = await withTimeout(
+        ack.wait,
+        bleConfig.ackTimeoutMs,
+        'Устройство не подтвердило приём (таймаут ACK)',
+      );
+      if (!result.ok) {
+        throw new Error(`Устройство отклонило контент (код 0x${result.statusCode.toString(16)})`);
       }
       console.log(LOG, 'ACK ok');
-    } catch (error) {
-      // Гасим невостребованный ack-промис, чтобы не получить unhandled rejection
-      ackPromise.catch(() => undefined);
-      throw error;
+    } finally {
+      ack.cancel();
     }
   }
 
@@ -201,22 +237,19 @@ export class BleDeviceTransport implements DeviceTransportWithScan {
     );
   }
 
-  /** Ждёт ACK-notify от устройства с таймаутом. */
-  private waitForAck(device: Device) {
-    return new Promise<{ ok: boolean; statusCode: number }>((resolve, reject) => {
-      let subscription: Subscription | null = null;
-      const timer = setTimeout(() => {
-        subscription?.remove();
-        reject(new Error('Устройство не подтвердило приём (таймаут ACK)'));
-      }, bleConfig.ackTimeoutMs);
-
+  /**
+   * Подписывается на ACK-notify control-характеристики. Таймаута внутри нет —
+   * подписка живёт всю передачу, а ограничение по времени накладывается снаружи
+   * (через withTimeout) уже после отправки END.
+   */
+  private subscribeAck(device: Device): AckSubscription {
+    let subscription: Subscription | null = null;
+    const wait = new Promise<{ ok: boolean; statusCode: number }>((resolve, reject) => {
       subscription = device.monitorCharacteristicForService(
         bleConfig.serviceUuid,
         bleConfig.controlCharUuid,
         (error, characteristic) => {
           if (error) {
-            clearTimeout(timer);
-            subscription?.remove();
             reject(new Error(error.message));
             return;
           }
@@ -224,13 +257,15 @@ export class BleDeviceTransport implements DeviceTransportWithScan {
             ? transferProtocol.parseAck(base64ToBytes(characteristic.value))
             : null;
           if (ack) {
-            clearTimeout(timer);
-            subscription?.remove();
             resolve(ack);
           }
         },
       );
     });
+    return {
+      wait,
+      cancel: () => subscription?.remove(),
+    };
   }
 
   /** Сканирует эфир и возвращает первое устройство с нужным сервисом. */

@@ -26,6 +26,9 @@ void fillScreen(uint16_t color565);
 // Возвращает false при ошибке декодирования.
 bool drawJpeg(const uint8_t *data, size_t len);
 
+// Возвращает тайминги последнего drawJpeg в микросекундах (для измерения fps).
+void frameTimingMicros(uint32_t &decodeOut, uint32_t &drawOut);
+
 // Устанавливает яркость подсветки, 0..100 (значения вне диапазона клемпятся).
 void setBrightness(uint8_t level);
 

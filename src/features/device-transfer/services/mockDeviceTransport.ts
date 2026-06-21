@@ -7,6 +7,7 @@ import type {
 import type { ImageAsset } from '@/features/image-library/types/imageAsset';
 import { fileStorageService } from '@/shared/filesystem/fileStorageService';
 import { crc32 } from '@/shared/utils/crc32';
+import { buildAnimationPayload } from '@/shared/video-processing/animationPayload';
 
 /** Пауза в мс — для имитации сетевых задержек. */
 function delay(ms: number): Promise<void> {
@@ -95,6 +96,32 @@ export class MockDeviceTransport implements DeviceTransportWithScan {
     }
 
     console.log('[MockTransport] END', { endPacket: Array.from(transferProtocol.buildEndPacket()) });
+    await delay(300);
+  }
+
+  async sendAnimation(asset: ImageAsset, onProgress?: ProgressCallback): Promise<void> {
+    if (!this.connectedDevice) {
+      await this.connect();
+    }
+    const payload = await buildAnimationPayload(asset);
+    const checksum = crc32(payload);
+    console.log('[MockTransport] START MJPEG', {
+      asset: asset.name,
+      frames: asset.frameCount,
+      fps: asset.fps,
+      payloadBytes: payload.length,
+      crc32: checksum.toString(16),
+    });
+
+    onProgress?.(0);
+    const chunks = transferProtocol.splitIntoChunks(payload, 509);
+    for (let i = 1; i <= chunks.length; i++) {
+      if (i % 25 === 0 || i === chunks.length) {
+        await delay(60);
+        onProgress?.(Math.round((i / chunks.length) * 100));
+      }
+    }
+    console.log('[MockTransport] END MJPEG');
     await delay(300);
   }
 

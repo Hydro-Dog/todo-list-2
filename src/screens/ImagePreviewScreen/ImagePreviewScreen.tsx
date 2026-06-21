@@ -5,6 +5,8 @@ import { Routes } from '@/app/navigation/routes';
 import type { RootStackScreenProps } from '@/app/navigation/types';
 import { useTransferStore } from '@/features/device-transfer/store/transferStore';
 import { useImageLibraryStore } from '@/features/image-library/store/imageLibraryStore';
+import { isAnimation } from '@/features/image-library/types/imageAsset';
+import { AnimatedPreview } from '@/screens/ImagePreviewScreen/components/AnimatedPreview/AnimatedPreview';
 import { TransferProgress } from '@/screens/ImagePreviewScreen/components/TransferProgress/TransferProgress';
 import { AppButton } from '@/shared/ui/AppButton/AppButton';
 import { CircularImagePreview } from '@/shared/ui/CircularImagePreview/CircularImagePreview';
@@ -28,7 +30,7 @@ export function ImagePreviewScreen({ route }: RootStackScreenProps<Routes.ImageP
   const status = useTransferStore((s) => s.status);
   const progress = useTransferStore((s) => s.progress);
   const error = useTransferStore((s) => s.error);
-  const sendImage = useTransferStore((s) => s.sendImage);
+  const sendAsset = useTransferStore((s) => s.sendAsset);
   const resetTransfer = useTransferStore((s) => s.resetTransfer);
 
   // Сбрасываем статус отправки при уходе с экрана
@@ -46,21 +48,33 @@ export function ImagePreviewScreen({ route }: RootStackScreenProps<Routes.ImageP
 
   const isBusy = status === 'preparing' || status === 'sending';
   const previewSize = Math.min(width - spacing.xl * 2, 320);
+  const animated = isAnimation(asset);
 
   return (
     <ScreenContainer>
       <View style={styles.center}>
-        <CircularImagePreview uri={asset.localUri} size={previewSize} />
+        {animated && asset.framesDir ? (
+          <AnimatedPreview
+            framesDir={asset.framesDir}
+            frameCount={asset.frameCount ?? 0}
+            fps={asset.fps ?? 10}
+            size={previewSize}
+          />
+        ) : (
+          <CircularImagePreview uri={asset.localUri} size={previewSize} />
+        )}
         <Text style={styles.name}>{asset.name}</Text>
         <Text style={styles.meta}>
-          {asset.width}×{asset.height} · {formatBytes(asset.sizeBytes)}
+          {animated
+            ? `Анимация · ${asset.frameCount ?? 0} кадров · ${asset.fps ?? 10} fps`
+            : `${asset.width}×${asset.height} · ${formatBytes(asset.sizeBytes)}`}
         </Text>
       </View>
       <View style={styles.footer}>
         <TransferProgress status={status} progress={progress} error={error} />
         <AppButton
           title={status === 'success' ? 'Send again' : 'Send to device'}
-          onPress={() => void sendImage(asset)}
+          onPress={() => void sendAsset(asset)}
           loading={isBusy}
         />
       </View>
