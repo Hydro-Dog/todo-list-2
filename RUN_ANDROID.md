@@ -84,7 +84,7 @@ npx expo start       # открыть приложение на телефоне
 ```
 
 - **Dev Menu**: потрясти телефон → Reload / Debug / Performance monitor.
-- **Логи**: `console.log` (включая логи транспорта `[MockTransport] START/END…`) идут в терминал с Metro.
+- **Логи**: `console.log` (включая логи транспорта `[BleTransport] START/END…`) идут в терминал с Metro.
 - Пересобирать `npx expo run:android` нужно только если менялись `app.json` или нативные модули.
 
 ---
@@ -98,14 +98,15 @@ npx expo start       # открыть приложение на телефоне
 | `adb devices` пустой                                                                 | Проверить кабель (не «только зарядка»), включена ли «Отладка по USB», подтверждён ли запрос доверия на телефоне.                                                             |
 | Ошибка про Java / JDK                                                             | Прописать`JAVA_HOME` на JDK из Android Studio (см. примечание в Шаге 2).                                                                                                                                                                |
 | `SDK location not found`                                                                   | Не задан`ANDROID_HOME` — повторить Шаг 2 и `source ~/.zshrc`.                                                                                                                                                                                    |
-| Приложение собралось, но BLE не находит устройство | BLE требует физического устройства и реальной прошивки. Пока прошивки нет, в`src/shared/config/appConfig.ts` включён `useMockTransport: true` — весь UI-флоу работает на mock. |
+| Приложение собралось, но BLE не находит устройство | Это ожидаемо: по умолчанию боевой BLE (`useMockTransport: false`), а прошивки/устройства пока нет — сканировать нечего. Чтобы отладить UI-флоу без железа, временно поставьте `useMockTransport: true` в `src/shared/config/appConfig.ts`. |
 
 ## Отладка без телефона (эмулятор)
 
-Для UI и mock-флоу телефон не обязателен:
+Для отладки UI телефон не обязателен (BLE в эмуляторе недоступен, понадобится mock):
 
 1. Android Studio → **Virtual Device Manager** → **Create Device** (напр. Pixel 7, образ API 34).
 2. Запустить эмулятор кнопкой ▶.
 3. `npx expo run:android` (без `--device`).
 
-⚠️ В эмуляторе нет Bluetooth-радио — реальный BLE не проверить, только mock.
+⚠️ В эмуляторе нет Bluetooth-радио — реальный BLE не проверить. Для UI-флоу
+включите mock: `appConfig.useMockTransport = true`.

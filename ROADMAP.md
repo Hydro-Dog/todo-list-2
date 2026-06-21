@@ -21,7 +21,7 @@ smart emblem display на базе ESP32-S3 (480×480). Этапы разраб�
 ## Этап 3. Ядро домена и shared-сервисы — ✅ готово
 
 - Типы: `ImageAsset`, `TransferStatus`, `DeviceTransport(+WithScan)`, `DeviceInfo`.
-- Конфиги: `appConfig` (480×480, JPEG-качество, mock-флаг), `bleConfig` (UUID, MTU, таймауты).
+- Конфиги: `appConfig` (480×480, JPEG-качество, флаг отладочного мока), `bleConfig` (UUID, MTU, таймауты).
 - Утилиты: `crc32`, `binary` (u32le/base64), `id`, `format`.
 - `fileStorageService` — постоянное хранилище файлов (expo-file-system, новый File/Directory API).
 - `imageProcessingService` — кроп по центру + resize 480×480 + JPEG.
@@ -37,8 +37,8 @@ smart emblem display на базе ESP32-S3 (480×480). Этапы разраб�
 - `transferProtocol` — пакеты START/END/ACK, нарезка чанков (по `docs/ble-protocol.json`).
 - `BleDeviceTransport` — ble-plx: разрешения Android, скан по сервису, MTU 512,
   запись чанков, ожидание ACK, прогресс, логирование payload.
-- `MockDeviceTransport` — разработка без устройства: реальные чтение файла и CRC,
-  имитация скана/подключения/прогресса.
+- `MockDeviceTransport` — отладочная заглушка (включается `appConfig.useMockTransport`):
+  реальные чтение файла и CRC, имитация скана/подключения/прогресса.
 - `transferStore` (zustand) — статус (`idle/preparing/sending/success/error`),
   прогресс 0–100, скан/подключение.
 
@@ -53,10 +53,12 @@ smart emblem display на базе ESP32-S3 (480×480). Этапы разраб�
 
 ## Этап 7. Проверка на устройстве — ⏳ заблокировано прошивкой
 
-- Прошивки ESP32-S3 пока нет, поэтому `appConfig.useMockTransport = true`.
-- Когда устройство появится: переключить флаг в `false`, собрать dev client
-  (`npx expo run:ios` / `run:android`) и проверить сквозной сценарий по
-  `docs/ble-protocol.json`. UUID/таймауты правятся в одном месте — `bleConfig.ts`.
+- Приложение работает в боевом режиме: `appConfig.useMockTransport = false` (реальный BLE).
+- Прошивки ESP32-S3 пока нет, поэтому сквозной сценарий (скан → подключение → отправка → ACK)
+  ещё не проверен на железе; без устройства скан корректно ничего не находит.
+- Когда устройство появится: собрать dev client (`npx expo run:ios` / `run:android`)
+  и проверить сценарий по `docs/ble-protocol.json`. UUID/таймауты правятся в одном
+  месте — `bleConfig.ts`. Для отладки UI без железа — временно `useMockTransport = true`.
 
 ## Дальше (вне MVP, архитектурно заложено)
 

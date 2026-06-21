@@ -7,7 +7,7 @@ let instance: DeviceTransportWithScan | null = null;
 
 /**
  * Фабрика транспорта до устройства (singleton).
- * Реализация выбирается конфигом: mock для разработки без устройства, BLE — боевая.
+ * По умолчанию возвращает боевой `BleDeviceTransport` (работа с устройством по BLE).
  * Вызывающий код зависит только от интерфейса `DeviceTransport(WithScan)`.
  *
  * @example
@@ -16,6 +16,8 @@ let instance: DeviceTransportWithScan | null = null;
  */
 export function createDeviceTransport(): DeviceTransportWithScan {
   if (!instance) {
+    // Боевой режим — реальный BLE. Для отладки UI без устройства/прошивки
+    // временно включите мок: appConfig.useMockTransport = true.
     instance = appConfig.useMockTransport ? new MockDeviceTransport() : new BleDeviceTransport();
   }
   return instance;

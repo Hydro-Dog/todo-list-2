@@ -26,10 +26,11 @@ npx expo run:ios       # или
 npx expo run:android
 ```
 
-Прошивки устройства пока нет, поэтому включён mock-транспорт
-(`src/shared/config/appConfig.ts → useMockTransport: true`): сканирование, подключение
-и отправка с прогрессом имитируются, при этом файл реально читается и CRC считается.
-Когда появится устройство — переключите флаг в `false`.
+По умолчанию приложение работает с устройством по реальному BLE
+(`src/shared/config/appConfig.ts → useMockTransport: false`): скан, подключение
+и отправка идут через `react-native-ble-plx`. Без прошивки устройство просто не находится.
+Для отладки UI-флоу без железа можно временно включить mock-транспорт
+(`useMockTransport: true`) — он имитирует скан и прогресс, реально читая файл и считая CRC.
 
 ## Архитектура
 
@@ -38,9 +39,11 @@ screens (UI) → features/*/store (zustand) → features/*/services → shared/*
 ```
 
 - UI не трогает файловую систему, BLE и AsyncStorage — только сторы.
-- Отправка на устройство — через интерфейс `DeviceTransport` (BLE/mock выбирает фабрика).
+- Отправка на устройство — через интерфейс `DeviceTransport` (по умолчанию боевой BLE; фабрика умеет подставить mock для отладки).
 - BLE-протокол зафиксирован в [docs/ble-protocol.json](docs/ble-protocol.json) —
   источник истины для прошивки и приложения.
+- Прошивка устройства (ESP32-S3-Touch-LCD-2.8C, приём JPEG по BLE и вывод на дисплей) —
+  в [firmware/smart-emblem/](firmware/smart-emblem/README.md).
 
 Подробные правила — в [AGENTS.md](AGENTS.md), этапы — в [ROADMAP.md](ROADMAP.md).
 
@@ -52,7 +55,7 @@ src/
   screens/     # ImageLibraryScreen, ImagePreviewScreen, DeviceConnectionScreen
   features/
     image-library/    # store, services (галерея→обработка→хранение), types
-    device-transfer/  # store, transports (BLE/mock), протокол, types
+    device-transfer/  # store, transports (боевой BLE + mock для отладки), протокол, types
   shared/      # ui (тема, кнопки, круглое превью), filesystem, image-processing, config, utils
 ```
 
