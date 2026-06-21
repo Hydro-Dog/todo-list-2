@@ -136,6 +136,18 @@ static void handleEnd() {
   resetReception();
 }
 
+// ─────────────── Обработка команды SET_BRIGHTNESS ───────────────
+// Пакет: [0x03, brightness:u8 0..100]. ACK не отправляется (живой регулятор).
+static void handleSetBrightness(const uint8_t *data, size_t len) {
+  if (len < 2) {
+    return;
+  }
+  uint8_t level = data[1];
+  if (level > 100) level = 100;
+  Serial.printf("[Brightness] level=%u\n", level);
+  display::setBrightness(level);
+}
+
 // ─────────────── BLE-колбэки (API NimBLE-Arduino 2.x) ───────────────
 class CtrlCallbacks : public NimBLECharacteristicCallbacks {
   void onWrite(NimBLECharacteristic *c, NimBLEConnInfo &connInfo) override {
@@ -143,8 +155,9 @@ class CtrlCallbacks : public NimBLECharacteristicCallbacks {
     if (v.size() == 0) return;
     const uint8_t *data = v.data();
     switch (data[0]) {
-      case CMD_START: handleStart(data, v.size()); break;
-      case CMD_END:   handleEnd();                 break;
+      case CMD_START:          handleStart(data, v.size());         break;
+      case CMD_END:            handleEnd();                         break;
+      case CMD_SET_BRIGHTNESS: handleSetBrightness(data, v.size()); break;
       default: break;
     }
   }

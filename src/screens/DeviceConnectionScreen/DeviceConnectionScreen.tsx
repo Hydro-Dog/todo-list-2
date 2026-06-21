@@ -7,6 +7,7 @@ import { useTransferStore } from '@/features/device-transfer/store/transferStore
 import type { DeviceInfo } from '@/features/device-transfer/types/transfer';
 import { DeviceListItem } from '@/screens/DeviceConnectionScreen/components/DeviceListItem/DeviceListItem';
 import { AppButton } from '@/shared/ui/AppButton/AppButton';
+import { BrightnessSlider } from '@/shared/ui/BrightnessSlider/BrightnessSlider';
 import { ScreenContainer } from '@/shared/ui/ScreenContainer/ScreenContainer';
 import { colors, spacing } from '@/shared/ui/theme';
 
@@ -27,6 +28,8 @@ export function DeviceConnectionScreen(_props: RootStackScreenProps<Routes.Devic
   const stopScan = useTransferStore((s) => s.stopScan);
   const connectToDevice = useTransferStore((s) => s.connectToDevice);
   const disconnect = useTransferStore((s) => s.disconnect);
+  const brightness = useTransferStore((s) => s.brightness);
+  const setBrightness = useTransferStore((s) => s.setBrightness);
 
   // Останавливаем сканирование при уходе с экрана
   useEffect(() => stopScan, [stopScan]);
@@ -48,6 +51,12 @@ export function DeviceConnectionScreen(_props: RootStackScreenProps<Routes.Devic
         </Text>
         {!!error && <Text style={styles.error}>{error}</Text>}
       </View>
+
+      {connectionState === 'connected' && (
+        <View style={styles.brightnessBlock}>
+          <BrightnessSlider value={brightness} onChange={setBrightness} />
+        </View>
+      )}
 
       <FlatList
         data={devices}
@@ -101,6 +110,12 @@ const styles = StyleSheet.create({
   error: {
     color: colors.danger,
     fontSize: 13,
+  },
+  brightnessBlock: {
+    paddingBottom: spacing.md,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+    marginBottom: spacing.sm,
   },
   listContent: {
     gap: spacing.sm,

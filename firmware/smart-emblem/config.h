@@ -13,8 +13,9 @@
 #define DATA_UUID "e3b10003-c493-4b21-9a7e-d6c0a358e120" // write-without-response (чанки)
 
 // Команды протокола (control, app -> device).
-#define CMD_START 0x01 // [0x01, size:u32le, crc32:u32le, format:u8]
-#define CMD_END   0x02 // [0x02]
+#define CMD_START          0x01 // [0x01, size:u32le, crc32:u32le, format:u8]
+#define CMD_END            0x02 // [0x02]
+#define CMD_SET_BRIGHTNESS 0x03 // [0x03, brightness:u8 0..100] — ACK не шлётся
 
 // Формат полезной нагрузки.
 #define FMT_JPEG  0x01

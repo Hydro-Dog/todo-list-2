@@ -63,6 +63,16 @@
         { "offset": 0, "size": 1, "type": "u8", "name": "cmd", "value": "0x02" }
       ]
     },
+    "SET_BRIGHTNESS": {
+      "direction": "app -> device",
+      "characteristic": "control",
+      "totalBytes": 2,
+      "ack": "не отправляется (живой регулятор; доставку гарантирует write with response)",
+      "layout": [
+        { "offset": 0, "size": 1, "type": "u8", "name": "cmd", "value": "0x03" },
+        { "offset": 1, "size": 1, "type": "u8", "name": "brightness", "description": "Яркость подсветки 0..100 (значения вне диапазона клемпятся устройством)" }
+      ]
+    },
     "ACK": {
       "direction": "device -> app (notify)",
       "characteristic": "control",

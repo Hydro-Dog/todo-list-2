@@ -1,157 +1,94 @@
 #include "display.h"
 #include "config.h"
 
-// ВАЖНО: при ENABLE_DISPLAY=0 весь код Arduino_GFX (включая глобальные объекты,
-// которые конструируются ещё до setup()) полностью исключается из сборки.
-// Это нужно для отладки BLE без поднятого дисплея.
+// Слой дисплея поверх ЗАВОДСКОГО драйвера Waveshare (Display_ST7701 / TCA9554PWR / I2C_Driver),
+// скопированного из официального demo ESP32-S3-LCD-2.8C. Драйвер поднимает панель через
+// ESP-IDF esp_lcd + полный init ST7701 и управляет подсветкой (GPIO6 PWM) и расширителем.
+// Мы лишь декодируем JPEG (JPEGDEC) и выводим блоки на панель.
 
 #if ENABLE_DISPLAY
 
-#include <Wire.h>
-#include <Arduino_GFX_Library.h> // библиотека "GFX Library for Arduino" (moononournation)
-#include <JPEGDEC.h>             // декодер JPEG (bitbank2)
+#include <JPEGDEC.h>
+#include "esp_heap_caps.h"
+#include "I2C_Driver.h"
+#include "TCA9554PWR.h"
+#include "Display_ST7701.h"
 
 namespace display {
 
-// ─────────────── PCA9554: управление CS/RST дисплея по I2C ───────────────
-// На этой плате chip-select и reset ST7701 заведены не на GPIO, а на пины
-// расширителя PCA9554. Держим теневой байт выходов и пишем его в регистр 0x01.
-static uint8_t pcaShadow = 0xFF;
-
-static void pcaWriteReg(uint8_t reg, uint8_t value) {
-  Wire.beginTransmission(PCA9554_ADDR);
-  Wire.write(reg);
-  Wire.write(value);
-  Wire.endTransmission();
-}
-
-static void pcaSet(uint8_t bit, bool high) {
-  if (high) pcaShadow |= (1 << bit);
-  else      pcaShadow &= ~(1 << bit);
-  pcaWriteReg(0x01 /* output port */, pcaShadow);
-}
-
-// ─────────────── Объекты Arduino_GFX ───────────────
-// Программный SPI для init-команд ST7701. CS=-1: его держим вручную через PCA9554
-// (на время init опускаем CS в LOW; после init RGB-поток идёт по своей шине).
-static Arduino_DataBus *bus = new Arduino_SWSPI(
-    GFX_NOT_DEFINED /* dc */, GFX_NOT_DEFINED /* cs */, PIN_SPI_SCK, PIN_SPI_SDA);
-
-// RGB-панель: тайминги ниже — типовые для Waveshare ST7701 480x480.
-// Если изображение «плывёт»/смещено — подстроить порчи и частоту PCLK (см. README).
-static Arduino_ESP32RGBPanel *rgbpanel = new Arduino_ESP32RGBPanel(
-    PIN_DE, PIN_VSYNC, PIN_HSYNC, PIN_PCLK,
-    PINS_R, PINS_G, PINS_B,
-    1 /* hsync_polarity */, 10 /* hsync_front_porch */, 8 /* hsync_pulse_width */, 50 /* hsync_back_porch */,
-    1 /* vsync_polarity */, 10 /* vsync_front_porch */, 8 /* vsync_pulse_width */, 20 /* vsync_back_porch */,
-    1 /* pclk_active_neg */, 16000000 /* prefer_speed, Гц */, true /* useBigEndian */);
-
-// Дисплей ST7701 поверх RGB-панели. rst=-1 — reset делаем вручную через PCA9554.
-// st7701_type1_init_operations — встроенная init-таблица Arduino_GFX (если экран
-// чёрный — попробовать type2..type9, см. README).
-static Arduino_RGB_Display *gfx = new Arduino_RGB_Display(
-    LCD_WIDTH, LCD_HEIGHT, rgbpanel, 0 /* rotation */, true /* auto_flush */,
-    bus, GFX_NOT_DEFINED /* rst */, st7701_type1_init_operations, sizeof(st7701_type1_init_operations));
-
-// ─────────────── JPEG ───────────────
 static JPEGDEC jpeg;
 
-// Колбэк JPEGDEC: отдаёт декодированные блоки, рисуем их на дисплей.
+// Колбэк JPEGDEC: каждый декодированный блок отправляем на панель.
+// LCD_addWindow внутри делает Xend/Yend эксклюзивными (+1), поэтому передаём правый/нижний край -1.
 static int onJpegDraw(JPEGDRAW *block) {
-  gfx->draw16bitRGBBitmap(
-      block->x,
-      block->y,
-      block->pPixels,
-      block->iWidthUsed,
-      block->iHeight);
+  LCD_addWindow(block->x, block->y,
+                block->x + block->iWidthUsed - 1,
+                block->y + block->iHeight - 1,
+                (uint8_t *)block->pPixels);
   return 1; // продолжать
 }
 
-// ─────────────── API ───────────────
 bool begin() {
-  Serial.println("[Display] begin");
-
-  // I2C для PCA9554.
-  Serial.println("[Display] i2c begin");
-  Wire.begin(I2C_SDA, I2C_SCL);
-  pcaWriteReg(0x03 /* config: 0 = выход */, 0x00);
-  pcaShadow = 0xFF;
-  pcaWriteReg(0x01, pcaShadow);
-
-  // Аппаратный reset дисплея: high → low → high.
-  Serial.println("[Display] reset sequence");
-  pcaSet(PCA_BIT_LCD_RST, true);  delay(10);
-  pcaSet(PCA_BIT_LCD_RST, false); delay(10);
-  pcaSet(PCA_BIT_LCD_RST, true);  delay(120);
-
-  // Опускаем CS на всё время работы (init-команды + дальше RGB по своей шине).
-  Serial.println("[Display] cs low");
-  pcaSet(PCA_BIT_LCD_CS, false);
-
-  Serial.println("[Display] gfx begin");
-  if (!gfx->begin()) {
-    Serial.println("[Display] gfx begin failed");
-    return false;
-  }
-
-  // Подсветка.
-  Serial.println("[Display] backlight on");
-  pinMode(PIN_BL, OUTPUT);
-  digitalWrite(PIN_BL, HIGH);
-
-  gfx->fillScreen(RGB565_BLACK);
+  Serial.println("[Display] init (Waveshare ST7701 driver)");
+  I2C_Init();                  // Wire.begin(15, 7) — шина расширителя/тача
+  delay(120);
+  TCA9554PWR_Init(0x00);       // все EXIO в режим выхода
+  Set_EXIO(EXIO_PIN8, Low);    // как в заводском Driver_Init
+  Backlight_Init();            // подсветка GPIO6 PWM (20 кГц, 10 бит)
+  Set_Backlight(100);          // 0..100
+  LCD_Init();                  // reset (EXIO1) + полный init ST7701 (CS EXIO3) + esp_lcd RGB-панель
   Serial.println("[Display] ready");
   return true;
 }
 
-void showSplash() {
-  // 1) Цветовой тест — проверяем панель и порядок цветов (R/G/B должны совпасть с названием).
-  const uint16_t colors[] = {RGB565_RED, RGB565_GREEN, RGB565_BLUE, RGB565_WHITE};
-  const char *names[] = {"RED", "GREEN", "BLUE", "WHITE"};
-  for (int i = 0; i < 4; i++) {
-    Serial.printf("[Splash] color test: %s\n", names[i]);
-    gfx->fillScreen(colors[i]);
-    delay(500);
+// Заливка экрана сплошным цветом горизонтальными полосами (без буфера на весь кадр).
+void fillScreen(uint16_t color565) {
+  const int stripH = 40;
+  const size_t pxPerStrip = (size_t)ESP_PANEL_LCD_WIDTH * stripH;
+  uint16_t *buf = (uint16_t *)heap_caps_malloc(pxPerStrip * sizeof(uint16_t), MALLOC_CAP_SPIRAM);
+  if (!buf) {
+    Serial.println("[Display] fillScreen: нет памяти");
+    return;
   }
+  for (size_t i = 0; i < pxPerStrip; i++) {
+    buf[i] = color565;
+  }
+  for (int y = 0; y < ESP_PANEL_LCD_HEIGHT; y += stripH) {
+    const int h = (y + stripH <= ESP_PANEL_LCD_HEIGHT) ? stripH : (ESP_PANEL_LCD_HEIGHT - y);
+    LCD_addWindow(0, y, ESP_PANEL_LCD_WIDTH - 1, y + h - 1, (uint8_t *)buf);
+  }
+  heap_caps_free(buf);
+}
 
-  // 2) Заставка «эмблемы»: концентрические круги + текст по центру круглого экрана.
-  const int cx = LCD_WIDTH / 2;
-  const int cy = LCD_HEIGHT / 2;
-  gfx->fillScreen(RGB565_BLACK);
-  gfx->drawCircle(cx, cy, 235, RGB565_WHITE);
-  gfx->drawCircle(cx, cy, 215, RGB565_BLUE);
-
-  gfx->setTextSize(4);
-  gfx->setTextColor(RGB565_WHITE);
-  gfx->setCursor(cx - 144, cy - 28); // ~12 символов * 6px * size4 / 2
-  gfx->print("SMART EMBLEM");
-
-  gfx->setTextSize(2);
-  gfx->setTextColor(RGB565_GREEN);
-  gfx->setCursor(cx - 54, cy + 24);
-  gfx->print("BLE ready");
-
+void showSplash() {
+  // Цветовой тест: RED → GREEN → BLUE → WHITE (если цвета не совпадают — см. README).
+  Serial.println("[Splash] color test");
+  fillScreen(0xF800); delay(400); // RED
+  fillScreen(0x07E0); delay(400); // GREEN
+  fillScreen(0x001F); delay(400); // BLUE
+  fillScreen(0xFFFF); delay(400); // WHITE
+  fillScreen(0x0000);             // BLACK — готов к приёму картинки
   Serial.println("[Splash] done");
 }
 
-void fillScreen(uint16_t color565) {
-  gfx->fillScreen(color565);
-}
-
 bool drawJpeg(const uint8_t *data, size_t len) {
-  // openRAM принимает неконстантный указатель — данные не модифицируются.
   if (!jpeg.openRAM(const_cast<uint8_t *>(data), len, onJpegDraw)) {
     return false;
   }
-  jpeg.setPixelType(RGB565_BIG_ENDIAN); // если цвета инвертированы — RGB565_LITTLE_ENDIAN
+  jpeg.setPixelType(RGB565_LITTLE_ENDIAN); // порядок байт RGB565 (BIG↔LITTLE если цвета не те)
   const int ok = jpeg.decode(0, 0, 0);
   jpeg.close();
   return ok == 1;
 }
 
+void setBrightness(uint8_t level) {
+  if (level > 100) level = 100;
+  Set_Backlight(level); // заводская функция: GPIO6 PWM, 0..100
+}
+
 } // namespace display
 
-#else // ENABLE_DISPLAY == 0 — заглушки без GFX
+#else // ENABLE_DISPLAY == 0 — заглушки без драйвера дисплея
 
 namespace display {
 
@@ -165,9 +102,12 @@ void showSplash() {}
 void fillScreen(uint16_t /*color565*/) {}
 
 bool drawJpeg(const uint8_t * /*data*/, size_t /*len*/) {
-  // Дисплей выключен: считаем приём успешным, чтобы проверить BLE-флоу и ACK.
   Serial.println("[Display] disabled — JPEG получен, но не отображён");
   return true;
+}
+
+void setBrightness(uint8_t level) {
+  Serial.printf("[Display] disabled — setBrightness(%u) проигнорирован\n", level);
 }
 
 } // namespace display

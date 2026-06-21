@@ -44,6 +44,15 @@ export const transferProtocol = {
   },
 
   /**
+   * Пакет SET_BRIGHTNESS: `[0x03, brightness:u8]`. Яркость клемпится в 0..100.
+   * @param level Яркость 0..100.
+   */
+  buildBrightnessPacket(level: number): Uint8Array {
+    const clamped = Math.max(0, Math.min(100, Math.round(level)));
+    return new Uint8Array([bleProtocol.cmdSetBrightness, clamped]);
+  },
+
+  /**
    * Режет полезную нагрузку на чанки для data-характеристики.
    * @param payload Байты изображения.
    * @param chunkSize Размер чанка (обычно MTU − 3).

@@ -53,6 +53,11 @@ export interface DeviceTransport {
    * @param onProgress Прогресс передачи 0–100.
    */
   sendImage(asset: ImageAsset, onProgress?: ProgressCallback): Promise<void>;
+  /**
+   * Устанавливает яркость подсветки дисплея (0–100). Требует подключения.
+   * @param level Яркость 0–100.
+   */
+  setBrightness(level: number): Promise<void>;
 }
 
 /**

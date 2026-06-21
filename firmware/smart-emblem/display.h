@@ -26,4 +26,7 @@ void fillScreen(uint16_t color565);
 // Возвращает false при ошибке декодирования.
 bool drawJpeg(const uint8_t *data, size_t len);
 
+// Устанавливает яркость подсветки, 0..100 (значения вне диапазона клемпятся).
+void setBrightness(uint8_t level);
+
 } // namespace display

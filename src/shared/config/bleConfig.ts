@@ -38,6 +38,8 @@ export const bleProtocol = {
   cmdStart: 0x01,
   /** Команда конца передачи: [0x02]. */
   cmdEnd: 0x02,
+  /** Команда установки яркости: [0x03, brightness:u8 0..100]. ACK не шлётся. */
+  cmdSetBrightness: 0x03,
   /** Маркер ответа устройства в notify: [0xa0, status:u8]. */
   ackMarker: 0xa0,
   /** Статус ACK: успех. */

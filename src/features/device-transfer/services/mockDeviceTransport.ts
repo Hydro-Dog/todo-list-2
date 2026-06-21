@@ -97,4 +97,9 @@ export class MockDeviceTransport implements DeviceTransportWithScan {
     console.log('[MockTransport] END', { endPacket: Array.from(transferProtocol.buildEndPacket()) });
     await delay(300);
   }
+
+  async setBrightness(level: number): Promise<void> {
+    const packet = transferProtocol.buildBrightnessPacket(level);
+    console.log('[MockTransport] brightness=', packet[1], 'packet=', Array.from(packet));
+  }
 }

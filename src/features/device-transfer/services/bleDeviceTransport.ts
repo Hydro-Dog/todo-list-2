@@ -184,6 +184,14 @@ export class BleDeviceTransport implements DeviceTransportWithScan {
     }
   }
 
+  async setBrightness(level: number): Promise<void> {
+    const device = this.connectedDevice;
+    if (!device) {
+      throw new Error('Устройство не подключено');
+    }
+    await this.writeControl(device, transferProtocol.buildBrightnessPacket(level));
+  }
+
   /** Пишет пакет в control-характеристику (write with response). */
   private async writeControl(device: Device, packet: Uint8Array): Promise<void> {
     await device.writeCharacteristicWithResponseForService(
