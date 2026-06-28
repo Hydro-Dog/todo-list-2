@@ -222,19 +222,26 @@ static void decodeWorker(void *) {
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
     g_botJob.ok = decodeHalf(jpegBot, g_botJob.src, g_botJob.len, g_botJob.ctx,
                              g_botJob.expectW, g_botJob.expectH, &g_botJob.us);
-    // Вытолкнуть строки нижней половины из кэша ЭТОГО ядра в PSRAM до того, как
-    // главный таск сделает draw_bitmap (иначе панель увидит устаревшую нижнюю половину).
-    flushFramebufferCache(g_botJob.ctx.target,
-                          (size_t)ESP_PANEL_LCD_WIDTH * ESP_PANEL_LCD_HEIGHT * sizeof(uint16_t));
+    // Вытолкнуть ТОЛЬКО нижнюю половину из кэша ЭТОГО ядра в PSRAM до draw_bitmap
+    // (иначе панель увидит устаревшую нижнюю половину).
+    const size_t halfRows = ESP_PANEL_LCD_HEIGHT / 2;
+    const size_t halfBytes = (size_t)ESP_PANEL_LCD_WIDTH * halfRows * sizeof(uint16_t);
+    flushFramebufferCache(g_botJob.ctx.target + (size_t)ESP_PANEL_LCD_WIDTH * halfRows, halfBytes);
     if (g_mainWaiter) xTaskNotifyGive(g_mainWaiter);
   }
 }
 
-// Однократно создаёт воркер, прибитый к ядру 0 (PRO_CPU): во время плейбэка BLE-хост
-// простаивает, а loopTask живёт на ядре 1 — так две половины декодятся параллельно.
+// Однократно создаёт воркер на ядре, ПРОТИВОПОЛОЖНОМ тому, где крутится loop()/tick().
+// Иначе верхняя (на loop-ядре) и нижняя (воркер) половины окажутся на одном ядре и
+// будут тайм-слайситься вместо параллельного декода. Приоритет — как у loop-таска.
 static void ensureWorker() {
   if (g_workerTask) return;
-  xTaskCreatePinnedToCore(decodeWorker, "jpegBot", 8192, nullptr, 1, &g_workerTask, 0);
+  const BaseType_t loopCore = xPortGetCoreID();
+  const BaseType_t workerCore = (loopCore == 0) ? 1 : 0;
+  const UBaseType_t prio = uxTaskPriorityGet(nullptr);
+  xTaskCreatePinnedToCore(decodeWorker, "jpegBot", 8192, nullptr, prio, &g_workerTask, workerCore);
+  Serial.printf("[Display] split worker on core %d (loop core %d, prio %u)\n",
+                (int)workerCore, (int)loopCore, (unsigned)prio);
 }
 
 bool begin() {
@@ -388,11 +395,13 @@ bool drawJpegSplit(const uint8_t *top, size_t topLen, const uint8_t *bottom, siz
     preparedGeometryWidth = LCD_ACTIVE_SIZE;
     preparedMaskMode = useMask;
   }
+  bool didClear = false;
   if (useMask && !activeAreaPrepared[backIdx]) {
     const uint32_t clearStart = micros();
     clearOutsideActiveArea(out, useMask);
     g_clearUs = micros() - clearStart;
     activeAreaPrepared[backIdx] = true;
+    didClear = true; // углы (включая нижние строки) писал main → сбросить весь буфер
   }
 
   // Копии половин во внутреннюю RAM (разные буферы — главный таск и воркер не пересекаются).
@@ -418,8 +427,12 @@ bool drawJpegSplit(const uint8_t *top, size_t topLen, const uint8_t *bottom, siz
   g_mainWaiter = xTaskGetCurrentTaskHandle();
   xTaskNotifyGive(g_workerTask);
   okTop = decodeHalf(jpeg, srcTop, topLen, ctxTop, LCD_WIDTH, halfH, &topUs);
-  // Вытолкнуть верхнюю половину из кэша ЭТОГО ядра в PSRAM (воркер уже сбросил нижнюю).
-  flushFramebufferCache(out, (size_t)ESP_PANEL_LCD_WIDTH * ESP_PANEL_LCD_HEIGHT * sizeof(uint16_t));
+  // Вытолкнуть из кэша ЭТОГО ядра: обычно только верхнюю половину; на кадре очистки —
+  // весь буфер (углы нижних строк тоже писал main). Воркер сбрасывает свою нижнюю половину.
+  {
+    const size_t halfBytes = (size_t)ESP_PANEL_LCD_WIDTH * (ESP_PANEL_LCD_HEIGHT / 2) * sizeof(uint16_t);
+    flushFramebufferCache(out, didClear ? halfBytes * 2 : halfBytes);
+  }
   ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
   okBot = g_botJob.ok;
   botUs = g_botJob.us;
