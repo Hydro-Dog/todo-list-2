@@ -174,6 +174,7 @@ export class BleDeviceTransport implements DeviceTransportWithScan {
 
     console.log(LOG, 'START', {
       format: `0x${format.toString(16)}`,
+      mtu: device.mtu,
       payloadBytes: payload.length,
       crc32: checksum.toString(16),
       chunkSize,

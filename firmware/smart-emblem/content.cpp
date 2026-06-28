@@ -36,6 +36,7 @@ static volatile bool hasPending = false;
 // ─────────────── Измерение реального fps ───────────────
 static uint32_t fpsWindowStart = 0;
 static uint16_t fpsFrames = 0;
+static uint32_t lastRenderedFrameMs = 0;
 
 // Считает кадры в окне ~1 c и печатает эффективный fps + тайминги последнего кадра.
 static void reportFps() {
@@ -45,8 +46,11 @@ static void reportFps() {
   if (now - fpsWindowStart >= 1000) {
     uint32_t decodeUs = 0, drawUs = 0;
     display::frameTimingMicros(decodeUs, drawUs);
-    Serial.printf("[Player] fps=%u decode=%lums draw=%lums\n",
-                  fpsFrames, decodeUs / 1000, drawUs / 1000);
+    Serial.printf("[Player] fps=%u frame_ms=%lu decode_ms=%lu draw_ms=%lu\n",
+                  fpsFrames,
+                  lastRenderedFrameMs,
+                  decodeUs / 1000,
+                  drawUs / 1000);
     fpsFrames = 0;
     fpsWindowStart = now;
   }
@@ -82,6 +86,7 @@ static bool parseMjpeg() {
 static void activate() {
   jpegDrawn = false;
   lastFrameMs = 0;
+  lastRenderedFrameMs = 0;
   currentFrame = 0;
   if (activeType == TYPE_MJPEG && !parseMjpeg()) {
     Serial.println("[Content] MJPEG повреждён — игнор");
@@ -180,11 +185,11 @@ void tick() {
   // 2) Рисуем по типу контента.
   if (activeType == TYPE_JPEG) {
     if (!jpegDrawn) {
-      display::drawJpeg(activeBuf, activeLen);
+      const bool ok = display::drawJpeg(activeBuf, activeLen);
       jpegDrawn = true;
       uint32_t decodeUs = 0, drawUs = 0;
       display::frameTimingMicros(decodeUs, drawUs);
-      Serial.printf("[JPEG] decode_ms=%lu draw_ms=%lu\n", decodeUs / 1000, drawUs / 1000);
+      Serial.printf("[JPEG] decode_ms=%lu draw_ms=%lu ok=%d\n", decodeUs / 1000, drawUs / 1000, ok);
     }
   } else if (activeType == TYPE_MJPEG && frameCount > 0) {
     const uint32_t intervalMs = 1000u / (fps ? fps : 10);
@@ -192,7 +197,9 @@ void tick() {
     if (now - lastFrameMs >= intervalMs) {
       lastFrameMs = now;
       const FrameRef fr = frames[currentFrame];
+      const uint32_t frameStartMs = millis();
       display::drawJpeg(activeBuf + fr.offset, fr.size);
+      lastRenderedFrameMs = millis() - frameStartMs;
       currentFrame = (currentFrame + 1) % frameCount;
       reportFps();
     }

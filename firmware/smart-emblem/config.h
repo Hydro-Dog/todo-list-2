@@ -7,6 +7,14 @@
 // Имя устройства в эфире (приложение фильтрует по сервису, имя — для списка).
 #define BLE_DEVICE_NAME "SmartEmblem-01"
 
+// Настройки производительности BLE для NimBLE-Arduino 2.x.
+#define BLE_LOCAL_MTU 517
+#define BLE_PREFERRED_DATA_LEN 251
+#define BLE_CONN_INTERVAL_MIN 6   // 7.5 мс (единица BLE = 1.25 мс)
+#define BLE_CONN_INTERVAL_MAX 12  // 15 мс
+#define BLE_CONN_LATENCY 0
+#define BLE_CONN_TIMEOUT 200      // 2 c (единица BLE = 10 мс)
+
 // UUID сервиса и характеристик (совпадают с docs/ble-protocol.json).
 #define SVC_UUID  "e3b10001-c493-4b21-9a7e-d6c0a358e120"
 #define CTRL_UUID "e3b10002-c493-4b21-9a7e-d6c0a358e120" // write + notify (команды/ACK)
@@ -39,10 +47,7 @@
 // 0 = дисплей полностью выключен (код GFX не компилируется — для отладки BLE);
 // 1 = дисплей включён.
 #define ENABLE_DISPLAY 1
-// Замер на железе: esp_new_jpeg=77мс/12fps ПРОТИВ JPEGDEC=50мс/18fps — JPEGDEC быстрее.
-// Поэтому по умолчанию 0 (JPEGDEC). esp_new_jpeg оставлен за флагом (линкуется, декодит
-// корректно, но на S3 для baseline 480x480 не быстрее; может пригодиться на P4/с тюнингом).
-#define USE_ESP_NEW_JPEG 0
+// JPEG-декодирование выполняет библиотека JPEGDEC.
 #define LCD_WIDTH  480
 #define LCD_HEIGHT 480
 

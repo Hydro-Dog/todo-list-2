@@ -32,15 +32,59 @@ static bool     receiving = false;    // идёт приём (после START)
 static bool     overflow = false;     // пришло больше, чем заявлено
 
 static NimBLECharacteristic *ctrlChar = nullptr; // для отправки ACK (notify)
+static NimBLEServer *g_server = nullptr;         // сервер нужен для NimBLE 2.x PHY/MTU diagnostics
 static uint16_t g_connHandle = BLE_HS_CONN_HANDLE_NONE; // активное соединение (для чтения PHY)
+static uint16_t g_peerMtu = 23;                 // реально согласованный ATT MTU
+static uint32_t g_transferStartMs = 0;          // начало текущей BLE-заливки
 
-// Логирует текущий LE PHY соединения (1 = 1M, 2 = 2M, 3 = Coded).
-static void logCurrentPhy(const char *tag) {
-  if (g_connHandle == BLE_HS_CONN_HANDLE_NONE) return;
-  uint8_t txPhy = 0, rxPhy = 0;
-  if (ble_gap_read_le_phy(g_connHandle, &txPhy, &rxPhy) == 0) {
-    Serial.printf("[BLE] %s phy tx=%uM rx=%uM\n", tag, txPhy, rxPhy);
+static const char *phyName(uint8_t phy) {
+  switch (phy) {
+    case BLE_GAP_LE_PHY_1M: return "1M";
+    case BLE_GAP_LE_PHY_2M: return "2M";
+    case BLE_GAP_LE_PHY_CODED: return "Coded";
+    default: return "unknown";
   }
+}
+
+static void logConnParams(const char *tag, NimBLEConnInfo &connInfo) {
+  const uint32_t intervalX100 = (uint32_t)connInfo.getConnInterval() * 125u;
+  Serial.printf("[BLE] %s conn_interval=%lu.%02lums latency=%u timeout=%ums mtu=%u\n",
+                tag,
+                intervalX100 / 100,
+                intervalX100 % 100,
+                connInfo.getConnLatency(),
+                connInfo.getConnTimeout() * 10,
+                connInfo.getMTU());
+}
+
+// Логирует текущий LE PHY соединения.
+static void logCurrentPhy(const char *tag) {
+  if (!g_server || g_connHandle == BLE_HS_CONN_HANDLE_NONE) return;
+  uint8_t txPhy = 0, rxPhy = 0;
+  if (g_server->getPhy(g_connHandle, &txPhy, &rxPhy)) {
+    Serial.printf("[BLE] %s phy tx=%s rx=%s\n", tag, phyName(txPhy), phyName(rxPhy));
+  }
+}
+
+static void logTransferStats() {
+  const uint32_t elapsedMs = millis() - g_transferStartMs;
+  uint8_t txPhy = 0, rxPhy = 0;
+  if (g_server && g_connHandle != BLE_HS_CONN_HANDLE_NONE) {
+    g_server->getPhy(g_connHandle, &txPhy, &rxPhy);
+    const uint16_t peerMtu = g_server->getPeerMTU(g_connHandle);
+    if (peerMtu != 0) {
+      g_peerMtu = peerMtu;
+    }
+  }
+  const uint32_t kbpsX10 = elapsedMs > 0 ? (uint32_t)(((uint64_t)imgReceived * 80u) / elapsedMs) : 0;
+  Serial.printf("[BLE] transfer_ms=%lu bytes=%u kbps=%lu.%01lu mtu=%u phy=%s/%s\n",
+                elapsedMs,
+                (unsigned)imgReceived,
+                kbpsX10 / 10,
+                kbpsX10 % 10,
+                g_peerMtu,
+                phyName(txPhy),
+                phyName(rxPhy));
 }
 
 // Освобождает буфер и сбрасывает состояние приёма.
@@ -54,6 +98,7 @@ static void resetReception() {
   imgFormat = 0;
   receiving = false;
   overflow = false;
+  g_transferStartMs = 0;
 }
 
 // Отправляет приложению ACK [0xA0, status] через notify.
@@ -105,6 +150,7 @@ static void handleStart(const uint8_t *data, size_t len) {
   imgCapacity = imgExpected;
   imgReceived = 0;
   receiving = true;
+  g_transferStartMs = millis();
   // ACK на START не шлём — приложение ждёт ACK только после END.
 }
 
@@ -130,6 +176,7 @@ static void handleEnd() {
     return;
   }
   if (overflow || imgReceived != imgExpected) {
+    logTransferStats();
     sendAck(ACK_SIZE);
     resetReception();
     return;
@@ -138,10 +185,13 @@ static void handleEnd() {
   const uint32_t crc = crc32_ieee(imgBuffer, imgReceived);
   if (crc != imgExpectedCrc) {
     Serial.printf("[END] CRC mismatch: got 0x%08X want 0x%08X\n", crc, imgExpectedCrc);
+    logTransferStats();
     sendAck(ACK_CRC);
     resetReception();
     return;
   }
+
+  logTransferStats();
 
   // Сохраняем во flash и делаем активным. content::store ПЕРЕНИМАЕТ буфер —
   // обнуляем imgBuffer, чтобы resetReception его не освободил. Отрисовка/прокрутка
@@ -190,24 +240,47 @@ class DataCallbacks : public NimBLECharacteristicCallbacks {
 };
 
 class ServerCallbacks : public NimBLEServerCallbacks {
-  void onConnect(NimBLEServer *, NimBLEConnInfo &connInfo) override {
+  void onConnect(NimBLEServer *server, NimBLEConnInfo &connInfo) override {
+    g_server = server;
     g_connHandle = connInfo.getConnHandle();
-    Serial.printf("[BLE] connected, mtu=%u\n", connInfo.getMTU());
-    // Запрашиваем 2M PHY на этом соединении (preference: если телефон без BT5 —
-    // безопасно останется 1M, связь не рвётся). Реальный PHY смотрим на START.
-    const int rc = ble_gap_set_prefered_le_phy(
+    g_peerMtu = connInfo.getMTU();
+    logConnParams("connected", connInfo);
+
+    // NimBLE-Arduino 2.x API: per-connection request for 2M PHY, DLE and fast params.
+    const bool phyOk = server->updatePhy(
         g_connHandle, BLE_GAP_LE_PHY_2M_MASK, BLE_GAP_LE_PHY_2M_MASK, 0);
-    Serial.printf("[BLE] request 2M PHY rc=%d\n", rc);
+    server->setDataLen(g_connHandle, BLE_PREFERRED_DATA_LEN);
+    server->updateConnParams(
+        g_connHandle,
+        BLE_CONN_INTERVAL_MIN,
+        BLE_CONN_INTERVAL_MAX,
+        BLE_CONN_LATENCY,
+        BLE_CONN_TIMEOUT);
+    Serial.printf("[BLE] request phy=2M ok=%d data_len=%u conn_interval=%u..%u latency=%u timeout=%u\n",
+                  phyOk,
+                  BLE_PREFERRED_DATA_LEN,
+                  BLE_CONN_INTERVAL_MIN,
+                  BLE_CONN_INTERVAL_MAX,
+                  BLE_CONN_LATENCY,
+                  BLE_CONN_TIMEOUT);
     logCurrentPhy("connect");
   }
   void onDisconnect(NimBLEServer *, NimBLEConnInfo &, int reason) override {
     Serial.printf("[BLE] disconnected (reason=%d)\n", reason);
     g_connHandle = BLE_HS_CONN_HANDLE_NONE;
+    g_peerMtu = 23;
     resetReception();
     NimBLEDevice::startAdvertising(); // снова доступны для подключения
   }
-  void onMTUChange(uint16_t MTU, NimBLEConnInfo &) override {
-    Serial.printf("[BLE] mtu=%u\n", MTU); // реально согласованный ATT MTU
+  void onMTUChange(uint16_t MTU, NimBLEConnInfo &connInfo) override {
+    g_peerMtu = MTU;
+    Serial.printf("[BLE] mtu=%u conn_handle=%u\n", MTU, connInfo.getConnHandle());
+  }
+  void onConnParamsUpdate(NimBLEConnInfo &connInfo) override {
+    logConnParams("params", connInfo);
+  }
+  void onPhyUpdate(NimBLEConnInfo &, uint8_t txPhy, uint8_t rxPhy) override {
+    Serial.printf("[BLE] phy tx=%s rx=%s\n", phyName(txPhy), phyName(rxPhy));
   }
 };
 
@@ -228,13 +301,15 @@ void setup() {
 
   // BLE GATT-сервер.
   NimBLEDevice::init(BLE_DEVICE_NAME);
-  NimBLEDevice::setMTU(517); // запрашиваем крупный MTU (чанки до ~509 байт)
+  const bool mtuOk = NimBLEDevice::setMTU(BLE_LOCAL_MTU); // локальный максимум ATT MTU
+  Serial.printf("[BLE] local_mtu=%u set_ok=%d\n", NimBLEDevice::getMTU(), mtuOk);
   // Предпочитать LE 2M PHY по умолчанию (NimBLE-аналог esp_ble_gap_set_preferred_default_phy).
   // На телефоне с BT5/2M это ~вдвое ускоряет передачу; иначе безопасный откат на 1M.
   const bool phyOk = NimBLEDevice::setDefaultPhy(BLE_GAP_LE_PHY_2M_MASK, BLE_GAP_LE_PHY_2M_MASK);
   Serial.printf("[BLE] setDefaultPhy(2M) ok=%d\n", phyOk);
 
   NimBLEServer *server = NimBLEDevice::createServer();
+  g_server = server;
   server->setCallbacks(new ServerCallbacks());
 
   NimBLEService *svc = server->createService(SVC_UUID);

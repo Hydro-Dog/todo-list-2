@@ -35,19 +35,7 @@
 |---|---|---|
 | **NimBLE-Arduino** | h2zero | **2.x** (тестировано 2.5.0; важно — см. ниже) |
 | **GFX Library for Arduino** | moononournation | актуальная |
-| **JPEGDEC** | bitbank2 | актуальная (фоллбэк-декодер) |
-| **esp_new_jpeg** | Espressif (vendored) | из репозитория, см. ниже |
-
-> **esp_new_jpeg** (S3-оптимизированный JPEG-декодер) — НЕ в Library Manager. Он
-> завендорен в репозитории: [`firmware/libraries/esp_new_jpeg`](../libraries/esp_new_jpeg)
-> (прекомпилированный `src/esp32s3/libesp_new_jpeg.a` + заголовки из
-> [esp-adf-libs](https://github.com/espressif/esp-adf-libs/tree/master/esp_new_jpeg)).
-> Чтобы Arduino IDE его нашла — положите/симлинкните в sketchbook:
-> ```bash
-> ln -sfn "$(pwd)/firmware/libraries/esp_new_jpeg" ~/Documents/Arduino/libraries/esp_new_jpeg
-> ```
-> Проверено: линкуется с ядром Arduino-ESP32 **3.3.10** (ABI совместим). Лицензия —
-> Espressif (esp-adf-libs, для применения на чипах Espressif).
+| **JPEGDEC** | bitbank2 | актуальная |
 
 > ⚠️ **Версия NimBLE должна соответствовать версии ядра Arduino-ESP32:**
 > - ядро **3.x** (ESP-IDF 5.x, современное) → **NimBLE-Arduino 2.x**;
@@ -102,30 +90,41 @@
 ## Производительность: BLE 2M PHY и JPEG-декод
 
 ### BLE 2M PHY + MTU (ускорение передачи)
+- Прошивка ориентирована на **NimBLE-Arduino 2.x** и не использует Bluedroid API.
 - Прошивка запрашивает **LE 2M PHY**: `NimBLEDevice::setDefaultPhy(2M,2M)` в `setup()` и
-  per-connection `ble_gap_set_prefered_le_phy(...)` в `onConnect`. На телефоне с **BT5/2M**
+  `NimBLEServer::updatePhy(..., 2M, 2M, ...)` после подключения. На телефоне с **BT5/2M**
   это примерно **×2** к скорости заливки. Это лишь *предпочтение*: телефон без 2M
   безопасно остаётся на 1M, связь не рвётся.
-- MTU: `setMTU(517)` (максимум ATT). Реально согласованный MTU логируется через `onMTUChange`.
+- После подключения прошивка также просит Data Length Extension (`setDataLen(..., 251)`)
+  и быстрые параметры соединения (`updateConnParams(..., 6, 12, 0, 200)`). Телефон может
+  принять не все параметры — фактические значения смотрите в Serial Monitor.
+- MTU: локальный максимум устройства `NimBLEDevice::setMTU(517)`, приложение на Android
+  запрашивает `512`, размер чанка = negotiated MTU − 3. Реально согласованный MTU
+  логируется через `onMTUChange`.
 - В Serial во время передачи:
   ```
+  [BLE] local_mtu=517 set_ok=1
   [BLE] setDefaultPhy(2M) ok=1
-  [BLE] connected, mtu=…
-  [BLE] request 2M PHY rc=0
+  [BLE] connected conn_interval=… latency=… timeout=… mtu=…
+  [BLE] request phy=2M ok=1 data_len=251 conn_interval=6..12 latency=0 timeout=200
   [BLE] mtu=…              ← согласованный ATT MTU
-  [START] … / [BLE] START phy tx=2M rx=2M   ← 2 = 2M PHY во время заливки
+  [BLE] phy tx=2M rx=2M
+  [BLE] transfer_ms=… bytes=… kbps=… mtu=… phy=2M/2M
   ```
-  Если `phy tx=1M` — телефон/связь без 2M (скорость как раньше, но всё работает).
+  Если `phy=1M/1M` — телефон/связь без 2M (скорость как раньше, но всё работает).
 
-### JPEG-декодер: esp_new_jpeg (по умолчанию) ↔ JPEGDEC (фоллбэк)
-- Флаг `USE_ESP_NEW_JPEG` в `config.h` (1 = esp_new_jpeg, 0 = JPEGDEC).
-- **esp_new_jpeg** — S3-оптимизированный декодер из esp-adf-libs (см. установку библиотеки
-  выше). Декод одного кадра логируется: `[JPEG] decode_ms=…`; для анимации — в строке
-  `[Player] fps=… decode=…ms draw=…ms`. Сравните `decode_ms` с фоллбэком, чтобы оценить выигрыш.
-- Если `esp_new_jpeg` **не слинкуется** на другой версии ядра (ABI) — поставьте
-  `USE_ESP_NEW_JPEG 0` (вернётся JPEGDEC), и зафиксируйте версию ядра. На **3.3.10** линкуется.
-- Потолок софт-декода S3 ~50мс/кадр (≈20fps на 480×480) фундаментален; аппаратный JPEG —
-  только у ESP32-P4.
+### JPEG-декодер: JPEGDEC
+- JPEG-декодирование выполняет **JPEGDEC**. Кадр декодируется блоками в задний framebuffer,
+  затем framebuffer свопается на панель.
+- Декод одного кадра логируется:
+  ```
+  [JPEG] decode_ms=… draw_ms=… ok=1
+  ```
+  Для MJPEG смотрите:
+  ```
+  [Player] fps=… frame_ms=… decode_ms=… draw_ms=…
+  ```
+- Потолок софт-декода S3 может остаться ограничением CPU; аппаратный JPEG есть только у ESP32-P4.
 
 ---
 
