@@ -22,7 +22,7 @@ export interface AnimatedPreviewProps {
  * URI кадров строятся по пути (без обращения к ФС), сами кадры читает `<Image>`.
  *
  * @example
- * <AnimatedPreview framesDir={asset.framesDir!} frameCount={30} fps={10} size={280} contentScale={0.8} />
+ * <AnimatedPreview framesDir={asset.framesDir!} frameCount={30} fps={30} size={280} contentScale={288 / 480} />
  */
 export function AnimatedPreview({
   framesDir,

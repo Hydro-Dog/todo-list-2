@@ -14,12 +14,12 @@ export interface ProcessedImage {
 
 /**
  * Сервис подготовки изображения под круглый дисплей устройства:
- * кроп по центру до квадрата + resize до активного круга 384×384 + сохранение в JPEG.
+ * кроп по центру до квадрата + resize до активного круга 288×288 + сохранение в JPEG.
  * Оригинал не модифицируется.
  *
  * @example
  * const processed = await imageProcessingService.prepareForDevice(pickedUri, 3024, 4032);
- * // processed: { uri: 'file:///cache/….jpg', width: 384, height: 384 }
+ * // processed: { uri: 'file:///cache/….jpg', width: 288, height: 288 }
  * const frame = await imageProcessingService.prepareForDevice(uri, 1920, 1080, 0.7);
  */
 export const imageProcessingService = {

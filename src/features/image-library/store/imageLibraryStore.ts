@@ -2,9 +2,7 @@ import { create } from 'zustand';
 
 import { imageLibraryService } from '@/features/image-library/services/imageLibraryService';
 import type { ImageAsset } from '@/features/image-library/types/imageAsset';
-import { appConfig } from '@/shared/config/appConfig';
 import { getErrorMessage } from '@/shared/utils/format';
-import { clampAnimationFps } from '@/shared/video-processing/animationFps';
 
 /** Состояние и действия библиотеки изображений. */
 interface ImageLibraryState {
@@ -20,8 +18,6 @@ interface ImageLibraryState {
   isPreparingAnimation: boolean;
   /** Прогресс подготовки анимации, 0–100. */
   animationProgress: number;
-  /** Пользовательский лимит FPS для импорта видео. */
-  animationFpsLimit: number;
   /** Текст последней ошибки (показывается в UI). */
   error: string | null;
 
@@ -31,8 +27,6 @@ interface ImageLibraryState {
   addImage: () => Promise<ImageAsset | null>;
   /** Добавляет анимацию из видео. Возвращает добавленный asset или null при отмене. */
   addAnimation: () => Promise<ImageAsset | null>;
-  /** Устанавливает лимит FPS для следующего импорта видео. */
-  setAnimationFpsLimit: (fps: number) => void;
   /** Удаляет изображение из библиотеки. */
   removeImage: (assetId: string) => Promise<void>;
   /** Выбирает изображение (null — сброс выбора). */
@@ -57,7 +51,6 @@ export const useImageLibraryStore = create<ImageLibraryState>((set, get) => ({
   isAdding: false,
   isPreparingAnimation: false,
   animationProgress: 0,
-  animationFpsLimit: appConfig.animation.defaultCaptureFps,
   error: null,
 
   loadLibrary: async () => {
@@ -89,9 +82,8 @@ export const useImageLibraryStore = create<ImageLibraryState>((set, get) => ({
   addAnimation: async () => {
     set({ isPreparingAnimation: true, animationProgress: 0, error: null });
     try {
-      const asset = await imageLibraryService.addAnimationFromGallery(
-        get().animationFpsLimit,
-        (progress) => set({ animationProgress: progress }),
+      const asset = await imageLibraryService.addAnimationFromGallery((progress) =>
+        set({ animationProgress: progress }),
       );
       if (asset) {
         set((state) => ({ assets: [asset, ...state.assets], isPreparingAnimation: false }));
@@ -104,8 +96,6 @@ export const useImageLibraryStore = create<ImageLibraryState>((set, get) => ({
       return null;
     }
   },
-
-  setAnimationFpsLimit: (fps) => set({ animationFpsLimit: clampAnimationFps(fps) }),
 
   removeImage: async (assetId) => {
     const asset = get().assets.find((a) => a.id === assetId);

@@ -8,12 +8,12 @@
       "width": 480,
       "height": 480,
       "activeContent": {
-        "width": 384,
-        "height": 384,
-        "offsetX": 48,
-        "offsetY": 48,
-        "radiusScale": 0.8,
-        "description": "Новый профиль контента: JPEG 384x384 центрируется в framebuffer 480x480 и маскируется кругом радиуса 192. Legacy JPEG 480x480 продолжает поддерживаться."
+        "width": 288,
+        "height": 288,
+        "offsetX": 96,
+        "offsetY": 96,
+        "radiusScale": 0.6,
+        "description": "Новый профиль контента: JPEG 288x288 центрируется в framebuffer 480x480 и маскируется кругом радиуса 144. Legacy JPEG 480x480 продолжает поддерживаться."
       }
     },
     "advertising": {
@@ -122,7 +122,7 @@
     ]
   },
   "mjpegContainer": {
-    "description": "Полезная нагрузка при format=0x04 (MJPEG): зацикленная анимация из JPEG-кадров. Новые кадры готовятся как 384x384 active-content JPEG; legacy 480x480 кадры продолжают поддерживаться. CRC32 в START считается по всему контейнеру.",
+    "description": "Полезная нагрузка при format=0x04 (MJPEG): зацикленная анимация из JPEG-кадров. Новые кадры готовятся как 288x288 active-content JPEG; legacy 480x480 кадры продолжают поддерживаться. CRC32 в START считается по всему контейнеру.",
     "endianness": "little-endian",
     "header": [
       { "offset": 0, "size": 1, "type": "u8", "name": "version", "value": "0x01" },
@@ -131,7 +131,7 @@
     ],
     "frame": [
       { "size": 4, "type": "u32le", "name": "frameSize", "description": "Размер JPEG-кадра в байтах" },
-      { "size": "frameSize", "type": "bytes", "name": "jpeg", "description": "JPEG-кадр 384x384 active-content или legacy 480x480; размеры определяются JPEG-декодером, в контейнере не дублируются" }
+      { "size": "frameSize", "type": "bytes", "name": "jpeg", "description": "JPEG-кадр 288x288 active-content или legacy 480x480; размеры определяются JPEG-декодером, в контейнере не дублируются" }
     ],
     "note": "Кадры идут подряд сразу после заголовка, в порядке воспроизведения; устройство крутит их по кругу с задержкой 1000/fps мс."
   },

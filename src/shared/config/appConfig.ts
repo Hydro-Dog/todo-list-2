@@ -4,17 +4,17 @@
  * @example
  * import { appConfig } from '@/shared/config/appConfig';
  * const size = appConfig.displaySize; // 480
- * const activeSize = appConfig.activeContentSize; // 384
+ * const activeSize = appConfig.activeContentSize; // 288
  */
 export const appConfig = {
   /** Размер круглого дисплея устройства, px (480×480). */
   displaySize: 480,
-  /** Размер активного JPEG-контента, px (80% радиуса/диаметра физического дисплея). */
-  activeContentSize: 384,
+  /** Размер активного JPEG-контента, px. */
+  activeContentSize: 288,
   /** Масштаб активного контента относительно физического круга дисплея. */
-  activeRadiusScale: 0.8,
+  activeRadiusScale: 288 / 480,
   /** Смещение активного контента от края 480×480 framebuffer, px. */
-  contentOffset: 48,
+  contentOffset: 96,
   /** Качество JPEG при подготовке изображения (0–1). */
   jpegQuality: 0.85,
   /**
@@ -30,13 +30,9 @@ export const appConfig = {
    */
   animation: {
     /**
-     * Дефолтная частота захвата кадров, fps. Реальный максимум подбирается опытно
-     * по логам `[Player] fps/frame_avg/open_ms/clear_ms/jpeg_ms/draw_ms` на устройстве.
+     * Максимальная частота захвата кадров, fps. Импорт видео всегда использует это значение,
+     * фактический потолок проверяется по логам `[Player] fps/frame_avg/open_ms/clear_ms/jpeg_ms/draw_ms`.
      */
-    defaultCaptureFps: 18,
-    /** Минимальный лимит FPS для импорта видео. */
-    minCaptureFps: 1,
-    /** Максимальный лимит FPS для импорта видео. */
     maxCaptureFps: 30,
     /** Максимальная длительность клипа, мс (дальше — обрезается). */
     maxDurationMs: 8000,

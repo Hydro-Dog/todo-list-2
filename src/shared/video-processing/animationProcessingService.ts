@@ -2,7 +2,6 @@ import { appConfig } from '@/shared/config/appConfig';
 import { fileStorageService } from '@/shared/filesystem/fileStorageService';
 import { imageProcessingService } from '@/shared/image-processing/imageProcessingService';
 import { crc32 } from '@/shared/utils/crc32';
-import { clampAnimationFps } from '@/shared/video-processing/animationFps';
 import { extractFrameAtTime } from '@/shared/video-processing/nativeFrameExtractor';
 
 /** Колбэк прогресса подготовки кадров (0–100). */
@@ -22,13 +21,13 @@ export interface PreparedAnimation {
 
 /**
  * Сервис подготовки зацикленной анимации из видео: вырезает кадры по таймстампам
- * (`expo-video-thumbnails`), готовит каждый под устройство (384×384 JPEG) и
+ * (`expo-video-thumbnails`), готовит каждый под устройство (288×288 JPEG) и
  * сохраняет файлами. ffmpeg не нужен. Длительность/fps/число кадров ограничены
  * `appConfig.animation`, чтобы заливка по BLE оставалась короткой.
  *
  * @example
- * const anim = await animationProcessingService.prepareAnimation(uri, 3200, id, 24, (p) => setP(p));
- * // anim: { framesDir, frameCount: 32, fps: 24, posterUri }
+ * const anim = await animationProcessingService.prepareAnimation(uri, 3200, id, (p) => setP(p));
+ * // anim: { framesDir, frameCount: 96, fps: 30, posterUri }
  */
 export const animationProcessingService = {
   /**
@@ -36,18 +35,16 @@ export const animationProcessingService = {
    * @param videoUri URI видео из галереи.
    * @param durationMs Длительность видео, мс (0/неизвестно → берём максимум из конфига).
    * @param animId Идентификатор анимации (под него создаётся папка кадров).
-   * @param fpsLimit Пользовательский лимит FPS для нарезки кадров.
    * @param onProgress Прогресс подготовки 0–100.
    */
   async prepareAnimation(
     videoUri: string,
     durationMs: number,
     animId: string,
-    fpsLimit: number,
     onProgress?: PrepareProgressCallback,
   ): Promise<PreparedAnimation> {
-    const { maxDurationMs, maxFrames, maxPayloadBytes } = appConfig.animation;
-    const captureFps = clampAnimationFps(fpsLimit);
+    const { maxCaptureFps, maxDurationMs, maxFrames, maxPayloadBytes } = appConfig.animation;
+    const captureFps = maxCaptureFps;
     const effectiveDuration = Math.min(durationMs > 0 ? durationMs : maxDurationMs, maxDurationMs);
     const stepMs = 1000 / captureFps;
 

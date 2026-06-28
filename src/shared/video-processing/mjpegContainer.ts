@@ -18,7 +18,7 @@ function uint16ToLeBytes(value: number): Uint8Array {
  * Это полезная нагрузка с `format=MJPEG`; CRC32 устройство считает по всему контейнеру.
  * Размеры JPEG-кадра не пишутся в контейнер — прошивка определяет их через JPEGDEC.
  *
- * @param frames Кадры в порядке воспроизведения (новые — 384×384 JPEG, legacy — 480×480 JPEG).
+ * @param frames Кадры в порядке воспроизведения (новые — 288×288 JPEG, legacy — 480×480 JPEG).
  * @param fps Частота воспроизведения, кадр/с (1–255).
  *
  * @example

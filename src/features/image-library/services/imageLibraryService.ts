@@ -28,7 +28,7 @@ export const imageLibraryService = {
   },
 
   /**
-   * Полный сценарий добавления: галерея → подготовка 384×384 JPEG →
+   * Полный сценарий добавления: галерея → подготовка 288×288 JPEG →
    * постоянное хранилище → запись метаданных.
    * @returns Добавленный ImageAsset или `null`, если пользователь отменил выбор.
    */
@@ -71,15 +71,11 @@ export const imageLibraryService = {
 
   /**
    * Полный сценарий добавления анимации: видео-пикер → нарезка кадров →
-   * подготовка 384×384 JPEG → сохранение кадров → запись метаданных.
-   * @param fpsLimit Пользовательский лимит FPS для импорта видео.
+   * подготовка 288×288 JPEG → сохранение кадров → запись метаданных.
    * @param onProgress Прогресс подготовки кадров 0–100 (этап долгий).
    * @returns Добавленный ассет-анимация или `null`, если выбор отменён.
    */
-  async addAnimationFromGallery(
-    fpsLimit: number,
-    onProgress?: PrepareProgressCallback,
-  ): Promise<ImageAsset | null> {
+  async addAnimationFromGallery(onProgress?: PrepareProgressCallback): Promise<ImageAsset | null> {
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!permission.granted) {
       throw new Error('Нет доступа к галерее. Разрешите доступ к видео в настройках.');
@@ -99,7 +95,6 @@ export const imageLibraryService = {
       picked.uri,
       picked.duration ?? 0,
       id,
-      fpsLimit,
       onProgress,
     );
     if (prepared.frameCount === 0) {
