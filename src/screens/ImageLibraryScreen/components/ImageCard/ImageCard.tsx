@@ -1,6 +1,7 @@
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { isAnimation, type ImageAsset } from '@/features/image-library/types/imageAsset';
+import { appConfig } from '@/shared/config/appConfig';
 import { colors, radii, spacing } from '@/shared/ui/theme';
 import { formatBytes } from '@/shared/utils/format';
 
@@ -21,6 +22,12 @@ export interface ImageCardProps {
  * <ImageCard asset={asset} onPress={openPreview} onDelete={confirmDelete} />
  */
 export function ImageCard({ asset, onPress, onDelete }: ImageCardProps) {
+  const contentScale =
+    asset.width === appConfig.activeContentSize && asset.height === appConfig.activeContentSize
+      ? appConfig.activeRadiusScale
+      : 1;
+  const imageSize = THUMB_SIZE * contentScale;
+
   return (
     <Pressable
       accessibilityRole="button"
@@ -28,7 +35,11 @@ export function ImageCard({ asset, onPress, onDelete }: ImageCardProps) {
       style={({ pressed }) => [styles.card, pressed && styles.cardPressed]}
     >
       <View style={styles.thumbWrapper}>
-        <Image source={{ uri: asset.localUri }} style={styles.thumb} resizeMode="cover" />
+        <Image
+          source={{ uri: asset.localUri }}
+          style={[styles.thumb, { width: imageSize, height: imageSize, borderRadius: imageSize / 2 }]}
+          resizeMode="cover"
+        />
         {isAnimation(asset) && (
           <View style={styles.animationBadge}>
             <Text style={styles.animationBadgeText}>▶ {asset.frameCount ?? 0}</Text>
@@ -76,10 +87,11 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     backgroundColor: colors.background,
     marginBottom: spacing.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   thumb: {
-    width: '100%',
-    height: '100%',
+    overflow: 'hidden',
   },
   animationBadge: {
     position: 'absolute',

@@ -4,7 +4,8 @@ import { buildMjpegContainer } from '@/shared/video-processing/mjpegContainer';
 
 /**
  * Читает кадры анимации из хранилища и собирает MJPEG-контейнер для отправки.
- * Контейнер собирается на лету (отдельно не хранится).
+ * Контейнер собирается на лету (отдельно не хранится), размеры JPEG-кадров
+ * остаются внутри самих JPEG и определяются прошивкой при декодировании.
  *
  * @param asset Ассет-анимация (`kind: 'animation'`, поля `framesDir/frameCount/fps`).
  * @returns Байты MJPEG-контейнера (полезная нагрузка с `format=MJPEG`).

@@ -13,6 +13,8 @@ export interface AnimatedPreviewProps {
   fps: number;
   /** Диаметр круга, px. */
   size: number;
+  /** Масштаб кадра внутри физического круга превью. */
+  contentScale: number;
 }
 
 /**
@@ -20,9 +22,15 @@ export interface AnimatedPreviewProps {
  * URI кадров строятся по пути (без обращения к ФС), сами кадры читает `<Image>`.
  *
  * @example
- * <AnimatedPreview framesDir={asset.framesDir!} frameCount={30} fps={10} size={280} />
+ * <AnimatedPreview framesDir={asset.framesDir!} frameCount={30} fps={10} size={280} contentScale={0.8} />
  */
-export function AnimatedPreview({ framesDir, frameCount, fps, size }: AnimatedPreviewProps) {
+export function AnimatedPreview({
+  framesDir,
+  frameCount,
+  fps,
+  size,
+  contentScale,
+}: AnimatedPreviewProps) {
   const [index, setIndex] = useState(0);
 
   useEffect(() => {
@@ -37,5 +45,5 @@ export function AnimatedPreview({ framesDir, frameCount, fps, size }: AnimatedPr
 
   const uri = fileStorageService.animationFrameUri(framesDir, index);
   // fadeDuration=0 — иначе на Android каждый кадр «проявляется» ~300мс (смаз).
-  return <CircularImagePreview uri={uri} size={size} fadeDuration={0} />;
+  return <CircularImagePreview uri={uri} size={size} fadeDuration={0} contentScale={contentScale} />;
 }

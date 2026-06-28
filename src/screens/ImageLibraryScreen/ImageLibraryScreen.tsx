@@ -6,8 +6,10 @@ import type { RootStackScreenProps } from '@/app/navigation/types';
 import { useTransferStore } from '@/features/device-transfer/store/transferStore';
 import { useImageLibraryStore } from '@/features/image-library/store/imageLibraryStore';
 import type { ImageAsset } from '@/features/image-library/types/imageAsset';
+import { AnimationFpsInput } from '@/screens/ImageLibraryScreen/components/AnimationFpsInput/AnimationFpsInput';
 import { EmptyLibrary } from '@/screens/ImageLibraryScreen/components/EmptyLibrary/EmptyLibrary';
 import { ImageCard } from '@/screens/ImageLibraryScreen/components/ImageCard/ImageCard';
+import { appConfig } from '@/shared/config/appConfig';
 import { AppButton } from '@/shared/ui/AppButton/AppButton';
 import { ScreenContainer } from '@/shared/ui/ScreenContainer/ScreenContainer';
 import { colors, spacing } from '@/shared/ui/theme';
@@ -24,10 +26,12 @@ export function ImageLibraryScreen({ navigation }: RootStackScreenProps<Routes.I
   const isAdding = useImageLibraryStore((s) => s.isAdding);
   const isPreparingAnimation = useImageLibraryStore((s) => s.isPreparingAnimation);
   const animationProgress = useImageLibraryStore((s) => s.animationProgress);
+  const animationFpsLimit = useImageLibraryStore((s) => s.animationFpsLimit);
   const error = useImageLibraryStore((s) => s.error);
   const loadLibrary = useImageLibraryStore((s) => s.loadLibrary);
   const addImage = useImageLibraryStore((s) => s.addImage);
   const addAnimation = useImageLibraryStore((s) => s.addAnimation);
+  const setAnimationFpsLimit = useImageLibraryStore((s) => s.setAnimationFpsLimit);
   const removeImage = useImageLibraryStore((s) => s.removeImage);
   const selectAsset = useImageLibraryStore((s) => s.selectAsset);
   const clearError = useImageLibraryStore((s) => s.clearError);
@@ -100,10 +104,15 @@ export function ImageLibraryScreen({ navigation }: RootStackScreenProps<Routes.I
         showsVerticalScrollIndicator={false}
       />
       <View style={styles.actions}>
-        <View style={styles.actionButton}>
-          <AppButton title="Add image" onPress={() => void addImage()} loading={isAdding} />
-        </View>
-        <View style={styles.actionButton}>
+        <AppButton title="Add image" onPress={() => void addImage()} loading={isAdding} />
+        <View style={styles.videoActions}>
+          <AnimationFpsInput
+            value={animationFpsLimit}
+            min={appConfig.animation.minCaptureFps}
+            max={appConfig.animation.maxCaptureFps}
+            onChange={setAnimationFpsLimit}
+            disabled={isPreparingAnimation}
+          />
           <AppButton
             title={isPreparingAnimation ? `Подготовка ${animationProgress}%` : 'Add video'}
             variant="ghost"
@@ -118,11 +127,11 @@ export function ImageLibraryScreen({ navigation }: RootStackScreenProps<Routes.I
 
 const styles = StyleSheet.create({
   actions: {
-    flexDirection: 'row',
     gap: spacing.md,
   },
-  actionButton: {
-    flex: 1,
+  videoActions: {
+    flexDirection: 'row',
+    gap: spacing.md,
   },
   column: {
     gap: spacing.md,

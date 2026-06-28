@@ -28,6 +28,13 @@ bool drawJpeg(const uint8_t *data, size_t len);
 // Возвращает тайминги последнего drawJpeg в микросекундах (для измерения fps).
 void frameTimingMicros(uint32_t &decodeOut, uint32_t &drawOut);
 
+// Возвращает детальные тайминги последнего drawJpeg: open/header, очистка, JPEG decode/copy, swap.
+void frameTimingDetailsMicros(
+    uint32_t &openOut,
+    uint32_t &clearOut,
+    uint32_t &jpegOut,
+    uint32_t &drawOut);
+
 // Устанавливает яркость подсветки, 0..100 (значения вне диапазона клемпятся).
 void setBrightness(uint8_t level);
 

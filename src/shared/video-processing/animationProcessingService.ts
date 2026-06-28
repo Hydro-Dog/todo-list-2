@@ -2,6 +2,7 @@ import { appConfig } from '@/shared/config/appConfig';
 import { fileStorageService } from '@/shared/filesystem/fileStorageService';
 import { imageProcessingService } from '@/shared/image-processing/imageProcessingService';
 import { crc32 } from '@/shared/utils/crc32';
+import { clampAnimationFps } from '@/shared/video-processing/animationFps';
 import { extractFrameAtTime } from '@/shared/video-processing/nativeFrameExtractor';
 
 /** Колбэк прогресса подготовки кадров (0–100). */
@@ -21,13 +22,13 @@ export interface PreparedAnimation {
 
 /**
  * Сервис подготовки зацикленной анимации из видео: вырезает кадры по таймстампам
- * (`expo-video-thumbnails`), готовит каждый под устройство (480×480 JPEG) и
+ * (`expo-video-thumbnails`), готовит каждый под устройство (384×384 JPEG) и
  * сохраняет файлами. ffmpeg не нужен. Длительность/fps/число кадров ограничены
  * `appConfig.animation`, чтобы заливка по BLE оставалась короткой.
  *
  * @example
- * const anim = await animationProcessingService.prepareAnimation(uri, 3200, id, (p) => setP(p));
- * // anim: { framesDir, frameCount: 32, fps: 10, posterUri }
+ * const anim = await animationProcessingService.prepareAnimation(uri, 3200, id, 24, (p) => setP(p));
+ * // anim: { framesDir, frameCount: 32, fps: 24, posterUri }
  */
 export const animationProcessingService = {
   /**
@@ -35,15 +36,18 @@ export const animationProcessingService = {
    * @param videoUri URI видео из галереи.
    * @param durationMs Длительность видео, мс (0/неизвестно → берём максимум из конфига).
    * @param animId Идентификатор анимации (под него создаётся папка кадров).
+   * @param fpsLimit Пользовательский лимит FPS для нарезки кадров.
    * @param onProgress Прогресс подготовки 0–100.
    */
   async prepareAnimation(
     videoUri: string,
     durationMs: number,
     animId: string,
+    fpsLimit: number,
     onProgress?: PrepareProgressCallback,
   ): Promise<PreparedAnimation> {
-    const { captureFps, maxDurationMs, maxFrames, maxPayloadBytes } = appConfig.animation;
+    const { maxDurationMs, maxFrames, maxPayloadBytes } = appConfig.animation;
+    const captureFps = clampAnimationFps(fpsLimit);
     const effectiveDuration = Math.min(durationMs > 0 ? durationMs : maxDurationMs, maxDurationMs);
     const stepMs = 1000 / captureFps;
 
@@ -66,6 +70,7 @@ export const animationProcessingService = {
         frame.uri,
         frame.width,
         frame.height,
+        appConfig.animation.jpegQuality,
       );
       const frameUri = await fileStorageService.saveAnimationFrame(processed.uri, animId, i);
 
@@ -81,14 +86,21 @@ export const animationProcessingService = {
 
       // Байтовый бюджет: останавливаемся, чтобы контейнер влез в PSRAM прошивки.
       if (totalBytes >= maxPayloadBytes) {
-        console.log(`[Anim] достигнут байтовый бюджет на кадре ${i} (${totalBytes} байт)`);
+        console.log(
+          `[Anim] достигнут байтовый бюджет на кадре ${i} ` +
+            `(${totalBytes} байт, target=${appConfig.activeContentSize}×${appConfig.activeContentSize}, fps=${captureFps})`,
+        );
         break;
       }
     }
 
+    const avgBytes = savedCount > 0 ? Math.round(totalBytes / savedCount) : 0;
     console.log(
-      `[Anim] ИТОГО: кадров=${savedCount}, уникальных=${distinct.size}, ` +
-        `~${Math.round(totalBytes / 1024)}КБ, длительность≈${(savedCount / captureFps).toFixed(1)}с @ ${captureFps}fps`,
+      `[Anim] ИТОГО: target=${appConfig.activeContentSize}×${appConfig.activeContentSize}, ` +
+        `fps=${captureFps}, quality=${appConfig.animation.jpegQuality}, ` +
+        `кадров=${savedCount}, уникальных=${distinct.size}, ` +
+        `total≈${Math.round(totalBytes / 1024)}КБ, avg=${avgBytes}Б, ` +
+        `длительность≈${(savedCount / captureFps).toFixed(1)}с`,
     );
 
     return {

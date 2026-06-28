@@ -37,21 +37,51 @@ static volatile bool hasPending = false;
 static uint32_t fpsWindowStart = 0;
 static uint16_t fpsFrames = 0;
 static uint32_t lastRenderedFrameMs = 0;
+static uint32_t frameMsSum = 0;
+static uint32_t frameMsMin = 0xffffffff;
+static uint32_t frameMsMax = 0;
+static uint32_t openUsSum = 0;
+static uint32_t clearUsSum = 0;
+static uint32_t jpegUsSum = 0;
+static uint32_t drawUsSum = 0;
 
-// Считает кадры в окне ~1 c и печатает эффективный fps + тайминги последнего кадра.
+static void resetFpsStats() {
+  fpsWindowStart = 0;
+  fpsFrames = 0;
+  frameMsSum = 0;
+  frameMsMin = 0xffffffff;
+  frameMsMax = 0;
+  openUsSum = 0;
+  clearUsSum = 0;
+  jpegUsSum = 0;
+  drawUsSum = 0;
+}
+
+// Считает кадры в окне ~1 c и печатает эффективный fps + средние тайминги.
 static void reportFps() {
   const uint32_t now = millis();
   if (fpsWindowStart == 0) fpsWindowStart = now;
+  uint32_t openUs = 0, clearUs = 0, jpegUs = 0, drawUs = 0;
+  display::frameTimingDetailsMicros(openUs, clearUs, jpegUs, drawUs);
   fpsFrames++;
+  frameMsSum += lastRenderedFrameMs;
+  if (lastRenderedFrameMs < frameMsMin) frameMsMin = lastRenderedFrameMs;
+  if (lastRenderedFrameMs > frameMsMax) frameMsMax = lastRenderedFrameMs;
+  openUsSum += openUs;
+  clearUsSum += clearUs;
+  jpegUsSum += jpegUs;
+  drawUsSum += drawUs;
   if (now - fpsWindowStart >= 1000) {
-    uint32_t decodeUs = 0, drawUs = 0;
-    display::frameTimingMicros(decodeUs, drawUs);
-    Serial.printf("[Player] fps=%u frame_ms=%lu decode_ms=%lu draw_ms=%lu\n",
+    Serial.printf("[Player] fps=%u frame_avg=%lu frame_min=%lu frame_max=%lu open_ms=%lu clear_ms=%lu jpeg_ms=%lu draw_ms=%lu\n",
                   fpsFrames,
-                  lastRenderedFrameMs,
-                  decodeUs / 1000,
-                  drawUs / 1000);
-    fpsFrames = 0;
+                  frameMsSum / fpsFrames,
+                  frameMsMin,
+                  frameMsMax,
+                  (openUsSum / fpsFrames) / 1000,
+                  (clearUsSum / fpsFrames) / 1000,
+                  (jpegUsSum / fpsFrames) / 1000,
+                  (drawUsSum / fpsFrames) / 1000);
+    resetFpsStats();
     fpsWindowStart = now;
   }
 }
@@ -70,14 +100,20 @@ static bool parseMjpeg() {
   fps = activeBuf[1] ? activeBuf[1] : 10;
   const uint16_t count = readU16le(activeBuf + 2);
   size_t offset = 4;
-  for (uint16_t i = 0; i < count && i < MAX_FRAMES; i++) {
+  if (count > MAX_FRAMES) {
+    Serial.printf("[Content] MJPEG frames=%u > MAX_FRAMES=%u, лишние кадры валидируем, но не играем\n",
+                  count, MAX_FRAMES);
+  }
+  for (uint16_t i = 0; i < count; i++) {
     if (offset + 4 > activeLen) return false;
     const size_t size = readU32le(activeBuf + offset);
     offset += 4;
     if (size == 0 || offset + size > activeLen) return false;
-    frames[i] = { offset, size };
+    if (i < MAX_FRAMES) {
+      frames[i] = { offset, size };
+      frameCount++;
+    }
     offset += size;
-    frameCount++;
   }
   return frameCount > 0;
 }
@@ -87,6 +123,7 @@ static void activate() {
   jpegDrawn = false;
   lastFrameMs = 0;
   lastRenderedFrameMs = 0;
+  resetFpsStats();
   currentFrame = 0;
   if (activeType == TYPE_MJPEG && !parseMjpeg()) {
     Serial.println("[Content] MJPEG повреждён — игнор");
@@ -187,9 +224,14 @@ void tick() {
     if (!jpegDrawn) {
       const bool ok = display::drawJpeg(activeBuf, activeLen);
       jpegDrawn = true;
-      uint32_t decodeUs = 0, drawUs = 0;
-      display::frameTimingMicros(decodeUs, drawUs);
-      Serial.printf("[JPEG] decode_ms=%lu draw_ms=%lu ok=%d\n", decodeUs / 1000, drawUs / 1000, ok);
+      uint32_t openUs = 0, clearUs = 0, jpegUs = 0, drawUs = 0;
+      display::frameTimingDetailsMicros(openUs, clearUs, jpegUs, drawUs);
+      Serial.printf("[JPEG] open_ms=%lu clear_ms=%lu jpeg_ms=%lu draw_ms=%lu ok=%d\n",
+                    openUs / 1000,
+                    clearUs / 1000,
+                    jpegUs / 1000,
+                    drawUs / 1000,
+                    ok);
     }
   } else if (activeType == TYPE_MJPEG && frameCount > 0) {
     const uint32_t intervalMs = 1000u / (fps ? fps : 10);

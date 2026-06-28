@@ -8,6 +8,7 @@ import { useImageLibraryStore } from '@/features/image-library/store/imageLibrar
 import { isAnimation } from '@/features/image-library/types/imageAsset';
 import { AnimatedPreview } from '@/screens/ImagePreviewScreen/components/AnimatedPreview/AnimatedPreview';
 import { TransferProgress } from '@/screens/ImagePreviewScreen/components/TransferProgress/TransferProgress';
+import { appConfig } from '@/shared/config/appConfig';
 import { AppButton } from '@/shared/ui/AppButton/AppButton';
 import { CircularImagePreview } from '@/shared/ui/CircularImagePreview/CircularImagePreview';
 import { ScreenContainer } from '@/shared/ui/ScreenContainer/ScreenContainer';
@@ -49,6 +50,10 @@ export function ImagePreviewScreen({ route }: RootStackScreenProps<Routes.ImageP
   const isBusy = status === 'preparing' || status === 'sending';
   const previewSize = Math.min(width - spacing.xl * 2, 320);
   const animated = isAnimation(asset);
+  const contentScale =
+    asset.width === appConfig.activeContentSize && asset.height === appConfig.activeContentSize
+      ? appConfig.activeRadiusScale
+      : 1;
 
   return (
     <ScreenContainer>
@@ -59,9 +64,10 @@ export function ImagePreviewScreen({ route }: RootStackScreenProps<Routes.ImageP
             frameCount={asset.frameCount ?? 0}
             fps={asset.fps ?? 10}
             size={previewSize}
+            contentScale={contentScale}
           />
         ) : (
-          <CircularImagePreview uri={asset.localUri} size={previewSize} />
+          <CircularImagePreview uri={asset.localUri} size={previewSize} contentScale={contentScale} />
         )}
         <Text style={styles.name}>{asset.name}</Text>
         <Text style={styles.meta}>

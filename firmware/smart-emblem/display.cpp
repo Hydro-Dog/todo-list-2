@@ -27,22 +27,100 @@ static uint8_t *jpegScratch = nullptr;
 static size_t jpegScratchCap = 0;
 static const size_t INTERNAL_SCRATCH_MAX = 96 * 1024;
 
-static uint32_t g_decodeUs = 0;
+static uint32_t g_openUs = 0;
+static uint32_t g_clearUs = 0;
+static uint32_t g_jpegUs = 0;
+static uint32_t g_decodeUs = 0; // backward-compatible: open + clear + jpeg
 static uint32_t g_drawUs = 0;
 
 static uint16_t *decodeTarget = nullptr;
+static int decodeOffsetX = 0;
+static int decodeOffsetY = 0;
+static bool decodeUseCircleMask = false;
 static JPEGDEC jpeg;
+
+static int16_t circleLeft[LCD_ACTIVE_SIZE];
+static int16_t circleRight[LCD_ACTIVE_SIZE];
+static bool circleMaskReady = false;
+static int lastLoggedWidth = 0;
+static int lastLoggedHeight = 0;
+static bool lastLoggedMask = false;
+static bool activeAreaPrepared[2] = {false, false};
+static int preparedGeometryWidth = 0;
+static bool preparedMaskMode = false;
+
+static void ensureCircleMask() {
+  if (circleMaskReady) return;
+  const int radius = LCD_ACTIVE_SIZE / 2;
+  for (int y = 0; y < LCD_ACTIVE_SIZE; y++) {
+    const int dy = y - radius;
+    int left = radius;
+    int right = radius;
+    while (left > 0) {
+      const int dx = (left - 1) - radius;
+      if ((dx * dx + dy * dy) > (radius * radius)) break;
+      left--;
+    }
+    while (right < LCD_ACTIVE_SIZE - 1) {
+      const int dx = (right + 1) - radius;
+      if ((dx * dx + dy * dy) > (radius * radius)) break;
+      right++;
+    }
+    circleLeft[y] = left;
+    circleRight[y] = right;
+  }
+  circleMaskReady = true;
+}
+
+static void clearOutsideActiveArea(uint16_t *out, bool useCircleMask) {
+  ensureCircleMask();
+  for (int y = 0; y < ESP_PANEL_LCD_HEIGHT; y++) {
+    uint16_t *row = out + (size_t)y * ESP_PANEL_LCD_WIDTH;
+    const int localY = y - LCD_ACTIVE_OFFSET;
+    if (localY < 0 || localY >= LCD_ACTIVE_SIZE) {
+      memset(row, 0, (size_t)ESP_PANEL_LCD_WIDTH * sizeof(uint16_t));
+      continue;
+    }
+
+    const int left = LCD_ACTIVE_OFFSET + (useCircleMask ? circleLeft[localY] : 0);
+    const int right = LCD_ACTIVE_OFFSET + (useCircleMask ? circleRight[localY] : (LCD_ACTIVE_SIZE - 1));
+    if (left > 0) {
+      memset(row, 0, (size_t)left * sizeof(uint16_t));
+    }
+    if (right + 1 < ESP_PANEL_LCD_WIDTH) {
+      memset(row + right + 1, 0, (size_t)(ESP_PANEL_LCD_WIDTH - right - 1) * sizeof(uint16_t));
+    }
+  }
+}
 
 // Колбэк JPEGDEC: копируем декодированный блок в задний фреймбуфер (decodeTarget).
 static int onJpegDraw(JPEGDRAW *block) {
   if (!decodeTarget) return 0;
+
   const int cols = block->iWidthUsed;
   for (int row = 0; row < block->iHeight; row++) {
-    const int y = block->y + row;
-    if (y >= ESP_PANEL_LCD_HEIGHT) break;
-    const uint16_t *src = block->pPixels + (size_t)row * block->iWidth;
-    uint16_t *dst = decodeTarget + (size_t)y * ESP_PANEL_LCD_WIDTH + block->x;
-    memcpy(dst, src, (size_t)cols * sizeof(uint16_t));
+    const int localY = block->y + row;
+    const int y = localY + decodeOffsetY;
+    if (y < 0 || y >= ESP_PANEL_LCD_HEIGHT) continue;
+
+    int copyLeft = block->x;
+    int copyRight = block->x + cols - 1;
+    if (decodeUseCircleMask) {
+      if (localY < 0 || localY >= LCD_ACTIVE_SIZE) continue;
+      if (copyLeft < circleLeft[localY]) copyLeft = circleLeft[localY];
+      if (copyRight > circleRight[localY]) copyRight = circleRight[localY];
+    }
+
+    const int dstX = copyLeft + decodeOffsetX;
+    if (dstX < 0 || dstX >= ESP_PANEL_LCD_WIDTH || copyRight < copyLeft) continue;
+    if (dstX + (copyRight - copyLeft + 1) > ESP_PANEL_LCD_WIDTH) {
+      copyRight = ESP_PANEL_LCD_WIDTH - dstX + copyLeft - 1;
+    }
+    if (copyRight < copyLeft) continue;
+
+    const uint16_t *src = block->pPixels + (size_t)row * block->iWidth + (copyLeft - block->x);
+    uint16_t *dst = decodeTarget + (size_t)y * ESP_PANEL_LCD_WIDTH + dstX;
+    memcpy(dst, src, (size_t)(copyRight - copyLeft + 1) * sizeof(uint16_t));
   }
   return 1;
 }
@@ -117,27 +195,87 @@ bool drawJpeg(const uint8_t *data, size_t len) {
     }
   }
 
-  const uint32_t t0 = micros();
+  g_openUs = 0;
+  g_clearUs = 0;
+  g_jpegUs = 0;
+  g_decodeUs = 0;
+  g_drawUs = 0;
+
   decodeTarget = out;
+  decodeOffsetX = 0;
+  decodeOffsetY = 0;
+  decodeUseCircleMask = false;
   bool ok = false;
-  if (jpeg.openRAM(const_cast<uint8_t *>(src), len, onJpegDraw)) {
-    jpeg.setPixelType(RGB565_LITTLE_ENDIAN);
-    ok = (jpeg.decode(0, 0, 0) == 1);
-    jpeg.close();
+  const uint32_t openStart = micros();
+  const bool opened = jpeg.openRAM(const_cast<uint8_t *>(src), len, onJpegDraw);
+  g_openUs = micros() - openStart;
+  if (opened) {
+    const int jpegWidth = jpeg.getWidth();
+    const int jpegHeight = jpeg.getHeight();
+    if (jpegWidth != jpegHeight || jpegWidth > LCD_WIDTH || jpegHeight > LCD_HEIGHT ||
+        (jpegWidth != LCD_WIDTH && jpegWidth != LCD_ACTIVE_SIZE)) {
+      Serial.printf("[Display] unsupported JPEG geometry %dx%d\n", jpegWidth, jpegHeight);
+      jpeg.close();
+    } else {
+      const bool isActiveContent = (jpegWidth == LCD_ACTIVE_SIZE);
+      const bool useCircleMask = isActiveContent && (DISPLAY_ACTIVE_MASK_CIRCLE != 0);
+      decodeUseCircleMask = useCircleMask;
+
+      if (jpegWidth != preparedGeometryWidth || useCircleMask != preparedMaskMode) {
+        activeAreaPrepared[0] = false;
+        activeAreaPrepared[1] = false;
+        preparedGeometryWidth = jpegWidth;
+        preparedMaskMode = useCircleMask;
+      }
+
+      if (isActiveContent) {
+        decodeOffsetX = LCD_ACTIVE_OFFSET;
+        decodeOffsetY = LCD_ACTIVE_OFFSET;
+        if (!activeAreaPrepared[backIdx]) {
+          const uint32_t clearStart = micros();
+          clearOutsideActiveArea(out, useCircleMask);
+          g_clearUs = micros() - clearStart;
+          activeAreaPrepared[backIdx] = true;
+        }
+      }
+      if (jpegWidth != lastLoggedWidth || jpegHeight != lastLoggedHeight ||
+          decodeUseCircleMask != lastLoggedMask) {
+        Serial.printf("[Display] JPEG geometry=%dx%d offset=%d,%d mask=%d\n",
+                      jpegWidth, jpegHeight, decodeOffsetX, decodeOffsetY, decodeUseCircleMask);
+        lastLoggedWidth = jpegWidth;
+        lastLoggedHeight = jpegHeight;
+        lastLoggedMask = decodeUseCircleMask;
+      }
+      jpeg.setPixelType(RGB565_LITTLE_ENDIAN);
+      const uint32_t jpegStart = micros();
+      ok = (jpeg.decode(0, 0, 0) == 1);
+      g_jpegUs = micros() - jpegStart;
+      jpeg.close();
+    }
   }
-  const uint32_t t1 = micros();
   if (ok) {
+    const uint32_t drawStart = micros();
     esp_lcd_panel_draw_bitmap(panel_handle, 0, 0, ESP_PANEL_LCD_WIDTH, ESP_PANEL_LCD_HEIGHT, out);
+    g_drawUs = micros() - drawStart;
     backIdx ^= 1;
   }
-  const uint32_t t2 = micros();
-  g_decodeUs = t1 - t0;
-  g_drawUs = t2 - t1;
+  g_decodeUs = g_openUs + g_clearUs + g_jpegUs;
   return ok;
 }
 
 void frameTimingMicros(uint32_t &decodeOut, uint32_t &drawOut) {
   decodeOut = g_decodeUs;
+  drawOut = g_drawUs;
+}
+
+void frameTimingDetailsMicros(
+    uint32_t &openOut,
+    uint32_t &clearOut,
+    uint32_t &jpegOut,
+    uint32_t &drawOut) {
+  openOut = g_openUs;
+  clearOut = g_clearUs;
+  jpegOut = g_jpegUs;
   drawOut = g_drawUs;
 }
 
@@ -168,6 +306,17 @@ bool drawJpeg(const uint8_t * /*data*/, size_t /*len*/) {
 
 void frameTimingMicros(uint32_t &decodeOut, uint32_t &drawOut) {
   decodeOut = 0;
+  drawOut = 0;
+}
+
+void frameTimingDetailsMicros(
+    uint32_t &openOut,
+    uint32_t &clearOut,
+    uint32_t &jpegOut,
+    uint32_t &drawOut) {
+  openOut = 0;
+  clearOut = 0;
+  jpegOut = 0;
   drawOut = 0;
 }
 

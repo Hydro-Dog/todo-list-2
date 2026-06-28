@@ -14,12 +14,13 @@ export interface ProcessedImage {
 
 /**
  * Сервис подготовки изображения под круглый дисплей устройства:
- * кроп по центру до квадрата + resize до 480×480 + сохранение в JPEG.
+ * кроп по центру до квадрата + resize до активного круга 384×384 + сохранение в JPEG.
  * Оригинал не модифицируется.
  *
  * @example
  * const processed = await imageProcessingService.prepareForDevice(pickedUri, 3024, 4032);
- * // processed: { uri: 'file:///cache/….jpg', width: 480, height: 480 }
+ * // processed: { uri: 'file:///cache/….jpg', width: 384, height: 384 }
+ * const frame = await imageProcessingService.prepareForDevice(uri, 1920, 1080, 0.7);
  */
 export const imageProcessingService = {
   /**
@@ -27,11 +28,13 @@ export const imageProcessingService = {
    * @param sourceUri URI исходного изображения (из галереи).
    * @param sourceWidth Ширина исходника, px.
    * @param sourceHeight Высота исходника, px.
+   * @param jpegQuality Качество JPEG 0–1 (по умолчанию `appConfig.jpegQuality`).
    */
   async prepareForDevice(
     sourceUri: string,
     sourceWidth: number,
     sourceHeight: number,
+    jpegQuality: number = appConfig.jpegQuality,
   ): Promise<ProcessedImage> {
     const context = ImageManipulator.manipulate(sourceUri);
 
@@ -46,13 +49,13 @@ export const imageProcessingService = {
       });
     }
 
-    context.resize({ width: appConfig.displaySize, height: appConfig.displaySize });
+    context.resize({ width: appConfig.activeContentSize, height: appConfig.activeContentSize });
 
     const rendered = await context.renderAsync();
     try {
       const result = await rendered.saveAsync({
         format: SaveFormat.JPEG,
-        compress: appConfig.jpegQuality,
+        compress: jpegQuality,
       });
       return { uri: result.uri, width: result.width, height: result.height };
     } finally {

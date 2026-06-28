@@ -4,10 +4,17 @@
  * @example
  * import { appConfig } from '@/shared/config/appConfig';
  * const size = appConfig.displaySize; // 480
+ * const activeSize = appConfig.activeContentSize; // 384
  */
 export const appConfig = {
   /** Размер круглого дисплея устройства, px (480×480). */
   displaySize: 480,
+  /** Размер активного JPEG-контента, px (80% радиуса/диаметра физического дисплея). */
+  activeContentSize: 384,
+  /** Масштаб активного контента относительно физического круга дисплея. */
+  activeRadiusScale: 0.8,
+  /** Смещение активного контента от края 480×480 framebuffer, px. */
+  contentOffset: 48,
   /** Качество JPEG при подготовке изображения (0–1). */
   jpegQuality: 0.85,
   /**
@@ -23,15 +30,20 @@ export const appConfig = {
    */
   animation: {
     /**
-     * Частота захвата кадров, fps. Устройство декодит ~20fps (decode ~50мс),
-     * поэтому 18 — практический максимум: анимация плавнее и всё ещё в реальном времени.
-     * Если в логах `[Player] fps` проседает ниже 18 — вернуть 15.
+     * Дефолтная частота захвата кадров, fps. Реальный максимум подбирается опытно
+     * по логам `[Player] fps/frame_avg/open_ms/clear_ms/jpeg_ms/draw_ms` на устройстве.
      */
-    captureFps: 18,
+    defaultCaptureFps: 18,
+    /** Минимальный лимит FPS для импорта видео. */
+    minCaptureFps: 1,
+    /** Максимальный лимит FPS для импорта видео. */
+    maxCaptureFps: 30,
     /** Максимальная длительность клипа, мс (дальше — обрезается). */
     maxDurationMs: 8000,
-    /** Верхний предел числа кадров (обычно раньше сработает байтовый бюджет). */
-    maxFrames: 150,
+    /** Качество JPEG для кадров анимации (ниже общего ради скорости JPEGDEC на ESP32-S3). */
+    jpegQuality: 0.7,
+    /** Верхний предел числа кадров, синхронизирован с firmware MAX_FRAMES. */
+    maxFrames: 120,
     /**
      * Байтовый бюджет контейнера. Нарезка останавливается, как только сумма кадров
      * достигает предела — чтобы контейнер гарантированно влез в PSRAM прошивки
@@ -40,54 +52,3 @@ export const appConfig = {
     maxPayloadBytes: 1_900_000,
   },
 } as const;
-
-
-console.log('1');
-
-setTimeout(() => {
-  console.log('2');
-
-  Promise.resolve().then(() => {
-    console.log('3');
-  });
-
-  queueMicrotask(() => {
-    console.log('4');
-  });
-
-  setTimeout(() => {
-    console.log('5');
-  }, 0);
-}, 0);
-
-Promise.resolve()
-  .then(() => {
-    console.log('6');
-
-    setTimeout(() => {
-      console.log('7'); // - В ОЧередЬ ТАСКОВ
-    }, 0);
-
-    return Promise.resolve();
-  })
-  .then(() => {
-    console.log('8');
-  });
-
-queueMicrotask(() => {
-  console.log('9');
-
-  Promise.resolve().then(() => {
-    console.log('10');
-  });
-});
-
-requestAnimationFrame(() => {
-  console.log('11');
-
-  Promise.resolve().then(() => {
-    console.log('12');
-  });
-});
-
-console.log('13');

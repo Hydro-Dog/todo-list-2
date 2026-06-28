@@ -28,7 +28,7 @@ export const imageLibraryService = {
   },
 
   /**
-   * Полный сценарий добавления: галерея → подготовка 480×480 JPEG →
+   * Полный сценарий добавления: галерея → подготовка 384×384 JPEG →
    * постоянное хранилище → запись метаданных.
    * @returns Добавленный ImageAsset или `null`, если пользователь отменил выбор.
    */
@@ -71,11 +71,15 @@ export const imageLibraryService = {
 
   /**
    * Полный сценарий добавления анимации: видео-пикер → нарезка кадров →
-   * подготовка 480×480 JPEG → сохранение кадров → запись метаданных.
+   * подготовка 384×384 JPEG → сохранение кадров → запись метаданных.
+   * @param fpsLimit Пользовательский лимит FPS для импорта видео.
    * @param onProgress Прогресс подготовки кадров 0–100 (этап долгий).
    * @returns Добавленный ассет-анимация или `null`, если выбор отменён.
    */
-  async addAnimationFromGallery(onProgress?: PrepareProgressCallback): Promise<ImageAsset | null> {
+  async addAnimationFromGallery(
+    fpsLimit: number,
+    onProgress?: PrepareProgressCallback,
+  ): Promise<ImageAsset | null> {
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!permission.granted) {
       throw new Error('Нет доступа к галерее. Разрешите доступ к видео в настройках.');
@@ -95,6 +99,7 @@ export const imageLibraryService = {
       picked.uri,
       picked.duration ?? 0,
       id,
+      fpsLimit,
       onProgress,
     );
     if (prepared.frameCount === 0) {
@@ -105,8 +110,8 @@ export const imageLibraryService = {
       id,
       name: picked.fileName ?? `anim-${id.slice(0, 8)}`,
       localUri: prepared.posterUri,
-      width: appConfig.displaySize,
-      height: appConfig.displaySize,
+      width: appConfig.activeContentSize,
+      height: appConfig.activeContentSize,
       createdAt: new Date().toISOString(),
       kind: 'animation',
       framesDir: prepared.framesDir,

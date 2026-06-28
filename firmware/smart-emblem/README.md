@@ -118,12 +118,14 @@
   затем framebuffer свопается на панель.
 - Декод одного кадра логируется:
   ```
-  [JPEG] decode_ms=… draw_ms=… ok=1
+  [JPEG] open_ms=… clear_ms=… jpeg_ms=… draw_ms=… ok=1
   ```
   Для MJPEG смотрите:
   ```
-  [Player] fps=… frame_ms=… decode_ms=… draw_ms=…
+  [Player] fps=… frame_avg=… frame_min=… frame_max=… open_ms=… clear_ms=… jpeg_ms=… draw_ms=…
   ```
+  `clear_ms` должен быть заметен только на первых кадрах после смены геометрии/режима
+  framebuffer; дальше основной потолок FPS обычно виден по `jpeg_ms`.
 - Потолок софт-декода S3 может остаться ограничением CPU; аппаратный JPEG есть только у ESP32-P4.
 
 ---

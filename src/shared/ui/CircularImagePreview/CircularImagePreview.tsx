@@ -13,6 +13,8 @@ export interface CircularImagePreviewProps {
    * передавайте `0` — иначе каждый кадр «проявляется» ~300мс и выглядит смазанно.
    */
   fadeDuration?: number;
+  /** Масштаб изображения внутри физического круга дисплея (1 — полный 480×480 круг). */
+  contentScale?: number;
 }
 
 /**
@@ -20,10 +22,16 @@ export interface CircularImagePreviewProps {
  * изображение обрезается по кругу, вокруг — «безель» как у эмблемы.
  *
  * @example
- * <CircularImagePreview uri={asset.localUri} size={280} />
+ * <CircularImagePreview uri={asset.localUri} size={280} contentScale={0.8} />
  */
-export function CircularImagePreview({ uri, size, fadeDuration }: CircularImagePreviewProps) {
+export function CircularImagePreview({
+  uri,
+  size,
+  fadeDuration,
+  contentScale = 1,
+}: CircularImagePreviewProps) {
   const bezelSize = size + 16;
+  const imageSize = size * contentScale;
   return (
     <View
       style={[
@@ -34,7 +42,10 @@ export function CircularImagePreview({ uri, size, fadeDuration }: CircularImageP
       <View style={[styles.screen, { width: size, height: size, borderRadius: size / 2 }]}>
         <Image
           source={{ uri }}
-          style={styles.image}
+          style={[
+            styles.image,
+            { width: imageSize, height: imageSize, borderRadius: imageSize / 2 },
+          ]}
           resizeMode="cover"
           fadeDuration={fadeDuration}
         />
@@ -54,9 +65,10 @@ const styles = StyleSheet.create({
   screen: {
     overflow: 'hidden',
     backgroundColor: colors.background,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   image: {
-    width: '100%',
-    height: '100%',
+    overflow: 'hidden',
   },
 });
