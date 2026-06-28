@@ -347,7 +347,9 @@ bool drawJpegSplit(const uint8_t *top, size_t topLen, const uint8_t *bottom, siz
   if (!ensureFrameBuffers()) {
     return false;
   }
+#if SPLIT_PARALLEL_DECODE
   ensureWorker();
+#endif
   uint16_t *out = fb[backIdx];
 
   const bool useMask = (DISPLAY_ACTIVE_MASK_CIRCLE != 0);
@@ -377,28 +379,35 @@ bool drawJpegSplit(const uint8_t *top, size_t topLen, const uint8_t *bottom, siz
   const uint8_t *srcTop = toScratch(top, topLen, &jpegScratch, &jpegScratchCap);
   const uint8_t *srcBot = toScratch(bottom, botLen, &jpegScratchBot, &jpegScratchBotCap);
 
-  // Нижнюю половину (offsetY=240) запускаем на воркере (ядро 0).
+  DecodeCtx ctxTop{out, LCD_ACTIVE_OFFSET, 0, useMask};      // верх: строки 0..239
+  DecodeCtx ctxBot{out, LCD_ACTIVE_OFFSET, halfH, useMask};  // низ: строки 240..479
+  uint32_t topUs = 0;
+  uint32_t botUs = 0;
+  bool okTop = false;
+  bool okBot = false;
+
+#if SPLIT_PARALLEL_DECODE
+  // Нижнюю половину — на воркере (ядро 0), верхнюю — здесь (ядро 1), затем ждём воркер.
   g_botJob.src = srcBot;
   g_botJob.len = botLen;
-  g_botJob.ctx = DecodeCtx{out, LCD_ACTIVE_OFFSET, halfH, useMask};
+  g_botJob.ctx = ctxBot;
   g_botJob.expectW = LCD_WIDTH;
   g_botJob.expectH = halfH;
   g_botJob.ok = false;
   g_botJob.us = 0;
   g_mainWaiter = xTaskGetCurrentTaskHandle();
   xTaskNotifyGive(g_workerTask);
-
-  // Верхнюю половину (offsetY=0) декодим прямо здесь (ядро 1).
-  DecodeCtx ctxTop{out, LCD_ACTIVE_OFFSET, 0, useMask};
-  uint32_t topUs = 0;
-  const bool okTop = decodeHalf(jpeg, srcTop, topLen, ctxTop, LCD_WIDTH, halfH, &topUs);
-
-  // Ждём воркер.
+  okTop = decodeHalf(jpeg, srcTop, topLen, ctxTop, LCD_WIDTH, halfH, &topUs);
   ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-  const bool okBot = g_botJob.ok;
-
-  // jpeg_ms = стена параллельного декода (макс из половин).
-  g_jpegUs = topUs > g_botJob.us ? topUs : g_botJob.us;
+  okBot = g_botJob.ok;
+  botUs = g_botJob.us;
+  g_jpegUs = topUs > botUs ? topUs : botUs; // стена параллельного декода
+#else
+  // Последовательно на одном ядре (диагностика гонок): сначала верх, потом низ.
+  okTop = decodeHalf(jpeg, srcTop, topLen, ctxTop, LCD_WIDTH, halfH, &topUs);
+  okBot = decodeHalf(jpegBot, srcBot, botLen, ctxBot, LCD_WIDTH, halfH, &botUs);
+  g_jpegUs = topUs + botUs;
+#endif
 
   const bool ok = okTop && okBot;
   if (ok) {
