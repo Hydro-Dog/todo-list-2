@@ -26,8 +26,10 @@
 #define CMD_SET_BRIGHTNESS 0x03 // [0x03, brightness:u8 0..100] — ACK не шлётся
 
 // Формат полезной нагрузки.
-#define FMT_JPEG   0x01 // одиночный JPEG-кадр
-#define FMT_MJPEG  0x04 // MJPEG-контейнер (зацикленная анимация)
+#define FMT_JPEG        0x01 // одиночный JPEG-кадр
+#define FMT_MJPEG       0x04 // MJPEG-контейнер (зацикленная анимация, один JPEG на кадр)
+#define FMT_MJPEG_SPLIT 0x05 // split-MJPEG: два JPEG на кадр (верх 480x240 + низ 480x240),
+                             // декодируются параллельно на двух ядрах S3 ради 25 fps на 480x480
 
 // ACK (device -> app, notify): [0xA0, status].
 #define ACK_MARKER     0xA0
@@ -37,10 +39,12 @@
 #define ACK_FORMAT     0x03 // неподдерживаемый формат
 #define ACK_INTERNAL   0x04 // внутренняя ошибка (память/декодирование)
 
-// Защитный предел размера полезной нагрузки, байт. Новая картинка 288x288 JPEG обычно
-// меньше legacy 480x480 JPEG; MJPEG-анимация — до ~2 МБ (кап согласован с appConfig.animation).
-// Держим запас под двойную буферизацию в PSRAM (старый + новый контент).
-#define MAX_IMAGE_BYTES (2 * 1024 * 1024)
+// Защитный предел размера полезной нагрузки, байт. Картинка 480x480 JPEG и split-MJPEG
+// (две половины на кадр) тяжелее legacy 288x288; кап согласован с appConfig.animation.maxPayloadBytes.
+// ВАЖНО: пик PSRAM в content::adopt = 2×бюджет (старый activeBuf + новый pendingBuf) +
+// ~0.9 МБ фреймбуферы 480x480x2 + heap NimBLE. На плате 8 МБ PSRAM 3 МБ оставляет запас;
+// перед поднятием выше — сверить heap_caps_get_free_size(MALLOC_CAP_SPIRAM) в логе setup().
+#define MAX_IMAGE_BYTES (3 * 1024 * 1024)
 
 // ──────────────────────── Дисплей ───────────────────────
 // Круглый дисплей 480x480, драйвер ST7701 по RGB-интерфейсу.
@@ -50,10 +54,10 @@
 // JPEG-декодирование выполняет библиотека JPEGDEC.
 #define LCD_WIDTH  480
 #define LCD_HEIGHT 480
-// Новый активный контент: 288x288 по центру 480x480.
-#define LCD_ACTIVE_SIZE   288
-#define LCD_ACTIVE_OFFSET 96
-// 1 = копировать только круг внутри 288x288; 0 = debug: копировать весь квадрат 288x288.
+// Активный контент на весь экран: 480x480 (offset 0). Круглая маска радиуса 240.
+#define LCD_ACTIVE_SIZE   480
+#define LCD_ACTIVE_OFFSET 0
+// 1 = копировать только круг внутри 480x480; 0 = debug: копировать весь квадрат.
 #define DISPLAY_ACTIVE_MASK_CIRCLE 1
 
 // RGB-сигналы (прямые GPIO).

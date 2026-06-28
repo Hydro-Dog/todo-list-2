@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 
 import { fileStorageService } from '@/shared/filesystem/fileStorageService';
-import { CircularImagePreview } from '@/shared/ui/CircularImagePreview/CircularImagePreview';
+import { CircularSplitPreview } from '@/shared/ui/CircularSplitPreview/CircularSplitPreview';
 
 /** Пропсы анимированного превью. */
 export interface AnimatedPreviewProps {
@@ -22,7 +22,7 @@ export interface AnimatedPreviewProps {
  * URI кадров строятся по пути (без обращения к ФС), сами кадры читает `<Image>`.
  *
  * @example
- * <AnimatedPreview framesDir={asset.framesDir!} frameCount={30} fps={30} size={280} contentScale={288 / 480} />
+ * <AnimatedPreview framesDir={asset.framesDir!} frameCount={30} fps={30} size={280} contentScale={1} />
  */
 export function AnimatedPreview({
   framesDir,
@@ -43,7 +43,16 @@ export function AnimatedPreview({
     return () => clearInterval(timer);
   }, [framesDir, frameCount, fps]);
 
-  const uri = fileStorageService.animationFrameUri(framesDir, index);
+  const topUri = fileStorageService.animationFrameUri(framesDir, index, 'top');
+  const bottomUri = fileStorageService.animationFrameUri(framesDir, index, 'bottom');
   // fadeDuration=0 — иначе на Android каждый кадр «проявляется» ~300мс (смаз).
-  return <CircularImagePreview uri={uri} size={size} fadeDuration={0} contentScale={contentScale} />;
+  return (
+    <CircularSplitPreview
+      topUri={topUri}
+      bottomUri={bottomUri}
+      size={size}
+      fadeDuration={0}
+      contentScale={contentScale}
+    />
+  );
 }

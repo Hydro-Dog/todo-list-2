@@ -1,18 +1,18 @@
 import type { ImageAsset } from '@/features/image-library/types/imageAsset';
 import { fileStorageService } from '@/shared/filesystem/fileStorageService';
-import { buildMjpegContainer } from '@/shared/video-processing/mjpegContainer';
+import { buildMjpegSplitContainer, type SplitFrame } from '@/shared/video-processing/mjpegContainer';
 
 /**
- * Читает кадры анимации из хранилища и собирает MJPEG-контейнер для отправки.
- * Контейнер собирается на лету (отдельно не хранится), размеры JPEG-кадров
- * остаются внутри самих JPEG и определяются прошивкой при декодировании.
+ * Читает половины кадров анимации из хранилища и собирает split-MJPEG-контейнер для отправки.
+ * Контейнер собирается на лету (отдельно не хранится); размеры JPEG-половин пишутся в контейнер,
+ * прошивка декодирует верх/низ параллельно на двух ядрах.
  *
  * @param asset Ассет-анимация (`kind: 'animation'`, поля `framesDir/frameCount/fps`).
- * @returns Байты MJPEG-контейнера (полезная нагрузка с `format=MJPEG`).
+ * @returns Байты split-контейнера (полезная нагрузка с `format=FMT_MJPEG_SPLIT`).
  *
  * @example
  * const payload = await buildAnimationPayload(animAsset);
- * await transport.sendPayload(payload, formatMjpeg);
+ * await transport.sendPayload(payload, formatMjpegSplit);
  */
 export async function buildAnimationPayload(asset: ImageAsset): Promise<Uint8Array> {
   const framesDir = asset.framesDir;
@@ -20,10 +20,14 @@ export async function buildAnimationPayload(asset: ImageAsset): Promise<Uint8Arr
   if (!framesDir || frameCount <= 0) {
     throw new Error('У анимации нет кадров');
   }
-  const frames: Uint8Array[] = [];
+  const frames: SplitFrame[] = [];
   for (let i = 0; i < frameCount; i++) {
-    const uri = fileStorageService.animationFrameUri(framesDir, i);
-    frames.push(await fileStorageService.readImageBytes(uri));
+    const topUri = fileStorageService.animationFrameUri(framesDir, i, 'top');
+    const botUri = fileStorageService.animationFrameUri(framesDir, i, 'bottom');
+    frames.push({
+      top: await fileStorageService.readImageBytes(topUri),
+      bottom: await fileStorageService.readImageBytes(botUri),
+    });
   }
-  return buildMjpegContainer(frames, asset.fps ?? 10);
+  return buildMjpegSplitContainer(frames, asset.fps ?? 10);
 }

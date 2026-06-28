@@ -5,6 +5,7 @@ import type {
   ProgressCallback,
 } from '@/features/device-transfer/types/transfer';
 import type { ImageAsset } from '@/features/image-library/types/imageAsset';
+import { bleProtocol } from '@/shared/config/bleConfig';
 import { fileStorageService } from '@/shared/filesystem/fileStorageService';
 import { crc32 } from '@/shared/utils/crc32';
 import { buildAnimationPayload } from '@/shared/video-processing/animationPayload';
@@ -105,8 +106,9 @@ export class MockDeviceTransport implements DeviceTransportWithScan {
     }
     const payload = await buildAnimationPayload(asset);
     const checksum = crc32(payload);
-    console.log('[MockTransport] START MJPEG', {
+    console.log('[MockTransport] START MJPEG_SPLIT', {
       asset: asset.name,
+      format: `0x${bleProtocol.formatMjpegSplit.toString(16)}`,
       frames: asset.frameCount,
       fps: asset.fps,
       payloadBytes: payload.length,

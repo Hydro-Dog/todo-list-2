@@ -131,7 +131,7 @@ static void handleStart(const uint8_t *data, size_t len) {
                 (unsigned)imgExpected, imgExpectedCrc, imgFormat);
   logCurrentPhy("START"); // реальный PHY на момент заливки (2M => вдвое быстрее)
 
-  if (imgFormat != FMT_JPEG && imgFormat != FMT_MJPEG) {
+  if (imgFormat != FMT_JPEG && imgFormat != FMT_MJPEG && imgFormat != FMT_MJPEG_SPLIT) {
     sendAck(ACK_FORMAT);
     return;
   }
@@ -196,7 +196,9 @@ static void handleEnd() {
   // Сохраняем во flash и делаем активным. content::store ПЕРЕНИМАЕТ буфер —
   // обнуляем imgBuffer, чтобы resetReception его не освободил. Отрисовка/прокрутка
   // произойдёт в content::tick() (loop), вне BLE-задачи.
-  const uint8_t type = (imgFormat == FMT_MJPEG) ? content::TYPE_MJPEG : content::TYPE_JPEG;
+  uint8_t type = content::TYPE_JPEG;
+  if (imgFormat == FMT_MJPEG) type = content::TYPE_MJPEG;
+  else if (imgFormat == FMT_MJPEG_SPLIT) type = content::TYPE_MJPEG_SPLIT;
   const bool ok = content::store(imgBuffer, imgReceived, type);
   if (ok) {
     imgBuffer = nullptr; // владение передано content
@@ -289,6 +291,10 @@ void setup() {
   Serial.begin(115200);
   delay(200);
   Serial.println("\n[Smart Emblem] boot");
+  // Свободная память для подбора MAX_IMAGE_BYTES (пик PSRAM = 2×бюджет + фреймбуферы + heap).
+  Serial.printf("[Mem] PSRAM free=%u KB, internal free=%u KB\n",
+                (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
+                (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024));
 
   if (!display::begin()) {
     Serial.println("[Display] init FAILED — проверьте подключение/тайминги (README)");

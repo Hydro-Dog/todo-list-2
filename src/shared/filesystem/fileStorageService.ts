@@ -11,6 +11,9 @@ export interface SavedFileInfo {
   sizeBytes: number;
 }
 
+/** Половина split-кадра анимации: верх или низ. */
+export type FrameHalf = 'top' | 'bottom';
+
 /**
  * Сервис локального файлового хранилища. Единственное место в приложении,
  * которое работает с файловой системой напрямую.
@@ -58,9 +61,14 @@ export const fileStorageService = {
     }
   },
 
-  /** Имя файла кадра анимации по индексу: `frame_007.jpg`. */
-  frameFileName(index: number): string {
-    return `frame_${String(index).padStart(3, '0')}.jpg`;
+  /**
+   * Имя файла кадра анимации по индексу. Без `half` — `frame_007.jpg`;
+   * для split-половины — `frame_007_top.jpg` / `frame_007_bot.jpg`.
+   */
+  frameFileName(index: number, half?: FrameHalf): string {
+    const base = `frame_${String(index).padStart(3, '0')}`;
+    if (!half) return `${base}.jpg`;
+    return `${base}_${half === 'top' ? 'top' : 'bot'}.jpg`;
   },
 
   /**
@@ -68,14 +76,20 @@ export const fileStorageService = {
    * @param sourceUri URI подготовленного кадра (из кэша).
    * @param animId Идентификатор анимации.
    * @param index Порядковый номер кадра.
+   * @param half Половина split-кадра (`top`/`bottom`); опускается для одиночного кадра.
    * @returns URI сохранённого кадра.
    */
-  async saveAnimationFrame(sourceUri: string, animId: string, index: number): Promise<string> {
+  async saveAnimationFrame(
+    sourceUri: string,
+    animId: string,
+    index: number,
+    half?: FrameHalf,
+  ): Promise<string> {
     const dir = new Directory(imagesDirectory, `anim_${animId}`);
     if (!dir.exists) {
       dir.create({ intermediates: true });
     }
-    const destination = new File(dir, this.frameFileName(index));
+    const destination = new File(dir, this.frameFileName(index, half));
     await new File(sourceUri).copy(destination);
     return destination.uri;
   },
@@ -85,9 +99,9 @@ export const fileStorageService = {
     return new Directory(imagesDirectory, `anim_${animId}`).uri;
   },
 
-  /** URI конкретного кадра по индексу. */
-  animationFrameUri(framesDir: string, index: number): string {
-    return new File(new Directory(framesDir), this.frameFileName(index)).uri;
+  /** URI конкретного кадра по индексу (опц. половина split-кадра). */
+  animationFrameUri(framesDir: string, index: number, half?: FrameHalf): string {
+    return new File(new Directory(framesDir), this.frameFileName(index, half)).uri;
   },
 
   /** Удаляет папку анимации со всеми кадрами. Отсутствие — не ошибка. */

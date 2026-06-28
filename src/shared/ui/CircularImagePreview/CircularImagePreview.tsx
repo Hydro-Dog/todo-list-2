@@ -22,7 +22,7 @@ export interface CircularImagePreviewProps {
  * изображение обрезается по кругу, вокруг — «безель» как у эмблемы.
  *
  * @example
- * <CircularImagePreview uri={asset.localUri} size={280} contentScale={288 / 480} />
+ * <CircularImagePreview uri={asset.localUri} size={280} contentScale={1} />
  */
 export function CircularImagePreview({
   uri,

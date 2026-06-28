@@ -18,8 +18,9 @@ static size_t activeLen = 0;
 static uint8_t activeType = TYPE_NONE;
 static bool jpegDrawn = false;         // одиночный кадр уже выведен
 
-// Индекс кадров MJPEG.
-struct FrameRef { size_t offset; size_t size; };
+// Индекс кадров MJPEG. Для split-кадра заполнены обе половины (size2>0); для legacy
+// одиночного MJPEG используется только первая (size2==0).
+struct FrameRef { size_t offset; size_t size; size_t offset2; size_t size2; };
 static FrameRef frames[MAX_FRAMES];
 static uint16_t frameCount = 0;
 static uint16_t currentFrame = 0;
@@ -110,10 +111,43 @@ static bool parseMjpeg() {
     offset += 4;
     if (size == 0 || offset + size > activeLen) return false;
     if (i < MAX_FRAMES) {
-      frames[i] = { offset, size };
+      frames[i] = { offset, size, 0, 0 };
       frameCount++;
     }
     offset += size;
+  }
+  return frameCount > 0;
+}
+
+// Разбирает split-MJPEG: заголовок [version,fps,count:u16le], на кадр
+// [topSize:u32le, top..., botSize:u32le, bot...]. Возвращает false при повреждении.
+static bool parseMjpegSplit() {
+  frameCount = 0;
+  currentFrame = 0;
+  if (activeLen < 4) return false;
+  fps = activeBuf[1] ? activeBuf[1] : 10;
+  const uint16_t count = readU16le(activeBuf + 2);
+  size_t offset = 4;
+  if (count > MAX_FRAMES) {
+    Serial.printf("[Content] split frames=%u > MAX_FRAMES=%u, лишние не играем\n", count, MAX_FRAMES);
+  }
+  for (uint16_t i = 0; i < count; i++) {
+    if (offset + 4 > activeLen) return false;
+    const size_t topSize = readU32le(activeBuf + offset);
+    offset += 4;
+    if (topSize == 0 || offset + topSize > activeLen) return false;
+    const size_t topOffset = offset;
+    offset += topSize;
+    if (offset + 4 > activeLen) return false;
+    const size_t botSize = readU32le(activeBuf + offset);
+    offset += 4;
+    if (botSize == 0 || offset + botSize > activeLen) return false;
+    const size_t botOffset = offset;
+    offset += botSize;
+    if (i < MAX_FRAMES) {
+      frames[i] = { topOffset, topSize, botOffset, botSize };
+      frameCount++;
+    }
   }
   return frameCount > 0;
 }
@@ -127,6 +161,9 @@ static void activate() {
   currentFrame = 0;
   if (activeType == TYPE_MJPEG && !parseMjpeg()) {
     Serial.println("[Content] MJPEG повреждён — игнор");
+    activeType = TYPE_NONE;
+  } else if (activeType == TYPE_MJPEG_SPLIT && !parseMjpegSplit()) {
+    Serial.println("[Content] split-MJPEG повреждён — игнор");
     activeType = TYPE_NONE;
   }
   Serial.printf("[Content] active type=%u len=%u frames=%u fps=%u\n",
@@ -233,14 +270,18 @@ void tick() {
                     drawUs / 1000,
                     ok);
     }
-  } else if (activeType == TYPE_MJPEG && frameCount > 0) {
+  } else if ((activeType == TYPE_MJPEG || activeType == TYPE_MJPEG_SPLIT) && frameCount > 0) {
     const uint32_t intervalMs = 1000u / (fps ? fps : 10);
     const uint32_t now = millis();
     if (now - lastFrameMs >= intervalMs) {
       lastFrameMs = now;
       const FrameRef fr = frames[currentFrame];
       const uint32_t frameStartMs = millis();
-      display::drawJpeg(activeBuf + fr.offset, fr.size);
+      if (activeType == TYPE_MJPEG_SPLIT) {
+        display::drawJpegSplit(activeBuf + fr.offset, fr.size, activeBuf + fr.offset2, fr.size2);
+      } else {
+        display::drawJpeg(activeBuf + fr.offset, fr.size);
+      }
       lastRenderedFrameMs = millis() - frameStartMs;
       currentFrame = (currentFrame + 1) % frameCount;
       reportFps();

@@ -9,6 +9,8 @@
 #if ENABLE_DISPLAY
 
 #include "esp_heap_caps.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "I2C_Driver.h"
 #include "TCA9554PWR.h"
 #include "Display_ST7701.h"
@@ -23,8 +25,12 @@ static uint16_t *fb[2] = {nullptr, nullptr};
 static int backIdx = 1;
 
 // Scratch во внутренней RAM: декод из internal RAM заметно быстрее, чем из PSRAM.
-static uint8_t *jpegScratch = nullptr;
+// Два независимых буфера: верхнюю половину готовит главный таск, нижнюю — воркер на
+// втором ядре, поэтому копии не должны пересекаться.
+static uint8_t *jpegScratch = nullptr;       // верхняя/одиночная половина
 static size_t jpegScratchCap = 0;
+static uint8_t *jpegScratchBot = nullptr;    // нижняя половина (воркер)
+static size_t jpegScratchBotCap = 0;
 static const size_t INTERNAL_SCRATCH_MAX = 96 * 1024;
 
 static uint32_t g_openUs = 0;
@@ -33,11 +39,31 @@ static uint32_t g_jpegUs = 0;
 static uint32_t g_decodeUs = 0; // backward-compatible: open + clear + jpeg
 static uint32_t g_drawUs = 0;
 
-static uint16_t *decodeTarget = nullptr;
-static int decodeOffsetX = 0;
-static int decodeOffsetY = 0;
-static bool decodeUseCircleMask = false;
-static JPEGDEC jpeg;
+// Контекст одного декода (передаётся в onJpegDraw через JPEGDRAW::pUser, чтобы два
+// декодера могли работать параллельно без общих глобалов).
+struct DecodeCtx {
+  uint16_t *target;    // задний фреймбуфер 480x480 (общий для обеих половин)
+  int offsetX;         // смещение по X в активной области (для 480 == 0)
+  int offsetY;         // смещение по Y в активной области: 0 для верха, 240 для низа
+  bool useCircleMask;  // обрезать по кругу
+};
+
+static JPEGDEC jpeg;     // верхняя/одиночная половина (главный таск, ядро 1)
+static JPEGDEC jpegBot;  // нижняя половина (воркер, ядро 0)
+
+// Задание нижней половины для воркер-таска (одновременно активно только одно).
+struct HalfJob {
+  const uint8_t *src;
+  size_t len;
+  DecodeCtx ctx;
+  int expectW;
+  int expectH;
+  volatile bool ok;
+  uint32_t us;         // open+decode половины, мкс
+};
+static HalfJob g_botJob;
+static TaskHandle_t g_workerTask = nullptr;
+static TaskHandle_t g_mainWaiter = nullptr;
 
 static int16_t circleLeft[LCD_ACTIVE_SIZE];
 static int16_t circleRight[LCD_ACTIVE_SIZE];
@@ -93,25 +119,28 @@ static void clearOutsideActiveArea(uint16_t *out, bool useCircleMask) {
   }
 }
 
-// Колбэк JPEGDEC: копируем декодированный блок в задний фреймбуфер (decodeTarget).
+// Колбэк JPEGDEC: копируем декодированный блок в задний фреймбуфер. Контекст берём из
+// JPEGDRAW::pUser (см. setUserPointer) — так одновременно работают два декодера на двух ядрах.
+// localY — позиция строки в активной области 480 (с учётом offsetY половины).
 static int onJpegDraw(JPEGDRAW *block) {
-  if (!decodeTarget) return 0;
+  DecodeCtx *ctx = (DecodeCtx *)block->pUser;
+  if (!ctx || !ctx->target) return 0;
 
   const int cols = block->iWidthUsed;
   for (int row = 0; row < block->iHeight; row++) {
-    const int localY = block->y + row;
-    const int y = localY + decodeOffsetY;
+    const int localY = block->y + row + ctx->offsetY;
+    const int y = localY + LCD_ACTIVE_OFFSET;
     if (y < 0 || y >= ESP_PANEL_LCD_HEIGHT) continue;
 
     int copyLeft = block->x;
     int copyRight = block->x + cols - 1;
-    if (decodeUseCircleMask) {
+    if (ctx->useCircleMask) {
       if (localY < 0 || localY >= LCD_ACTIVE_SIZE) continue;
       if (copyLeft < circleLeft[localY]) copyLeft = circleLeft[localY];
       if (copyRight > circleRight[localY]) copyRight = circleRight[localY];
     }
 
-    const int dstX = copyLeft + decodeOffsetX;
+    const int dstX = copyLeft + ctx->offsetX;
     if (dstX < 0 || dstX >= ESP_PANEL_LCD_WIDTH || copyRight < copyLeft) continue;
     if (dstX + (copyRight - copyLeft + 1) > ESP_PANEL_LCD_WIDTH) {
       copyRight = ESP_PANEL_LCD_WIDTH - dstX + copyLeft - 1;
@@ -119,7 +148,7 @@ static int onJpegDraw(JPEGDRAW *block) {
     if (copyRight < copyLeft) continue;
 
     const uint16_t *src = block->pPixels + (size_t)row * block->iWidth + (copyLeft - block->x);
-    uint16_t *dst = decodeTarget + (size_t)y * ESP_PANEL_LCD_WIDTH + dstX;
+    uint16_t *dst = ctx->target + (size_t)y * ESP_PANEL_LCD_WIDTH + dstX;
     memcpy(dst, src, (size_t)(copyRight - copyLeft + 1) * sizeof(uint16_t));
   }
   return 1;
@@ -133,6 +162,59 @@ static bool ensureFrameBuffers() {
     return false;
   }
   return true;
+}
+
+// Копирует JPEG во внутреннюю RAM (декод оттуда заметно быстрее, чем из PSRAM), если он
+// влезает в лимит; иначе декодим прямо из исходного буфера. *scratch/*cap — переиспользуемый
+// буфер, растёт по мере надобности.
+static const uint8_t *toScratch(const uint8_t *data, size_t len, uint8_t **scratch, size_t *cap) {
+  if (len > INTERNAL_SCRATCH_MAX) return data;
+  if (*cap < len) {
+    if (*scratch) heap_caps_free(*scratch);
+    *scratch = (uint8_t *)heap_caps_malloc(len, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    *cap = *scratch ? len : 0;
+  }
+  if (!*scratch) return data;
+  memcpy(*scratch, data, len);
+  return *scratch;
+}
+
+// Декодирует одну половину (open + decode) в ctx.target. Возвращает ok, время open+decode — в *usOut.
+static bool decodeHalf(JPEGDEC &dec, const uint8_t *src, size_t len, DecodeCtx &ctx,
+                       int expectW, int expectH, uint32_t *usOut) {
+  const uint32_t t0 = micros();
+  bool ok = false;
+  if (dec.openRAM(const_cast<uint8_t *>(src), len, onJpegDraw)) {
+    const int w = dec.getWidth();
+    const int h = dec.getHeight();
+    if (w == expectW && h == expectH) {
+      dec.setUserPointer(&ctx); // контекст для onJpegDraw (per-decoder, реентерабельно)
+      dec.setPixelType(RGB565_LITTLE_ENDIAN);
+      ok = (dec.decode(0, 0, 0) == 1);
+    } else {
+      Serial.printf("[Display] split half geometry %dx%d (want %dx%d)\n", w, h, expectW, expectH);
+    }
+    dec.close();
+  }
+  *usOut = micros() - t0;
+  return ok;
+}
+
+// Воркер на втором ядре: ждёт задание, декодит нижнюю половину, будит главный таск.
+static void decodeWorker(void *) {
+  for (;;) {
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    g_botJob.ok = decodeHalf(jpegBot, g_botJob.src, g_botJob.len, g_botJob.ctx,
+                             g_botJob.expectW, g_botJob.expectH, &g_botJob.us);
+    if (g_mainWaiter) xTaskNotifyGive(g_mainWaiter);
+  }
+}
+
+// Однократно создаёт воркер, прибитый к ядру 0 (PRO_CPU): во время плейбэка BLE-хост
+// простаивает, а loopTask живёт на ядре 1 — так две половины декодятся параллельно.
+static void ensureWorker() {
+  if (g_workerTask) return;
+  xTaskCreatePinnedToCore(decodeWorker, "jpegBot", 8192, nullptr, 1, &g_workerTask, 0);
 }
 
 bool begin() {
@@ -201,10 +283,7 @@ bool drawJpeg(const uint8_t *data, size_t len) {
   g_decodeUs = 0;
   g_drawUs = 0;
 
-  decodeTarget = out;
-  decodeOffsetX = 0;
-  decodeOffsetY = 0;
-  decodeUseCircleMask = false;
+  DecodeCtx ctx{out, 0, 0, false};
   bool ok = false;
   const uint32_t openStart = micros();
   const bool opened = jpeg.openRAM(const_cast<uint8_t *>(src), len, onJpegDraw);
@@ -219,7 +298,7 @@ bool drawJpeg(const uint8_t *data, size_t len) {
     } else {
       const bool isActiveContent = (jpegWidth == LCD_ACTIVE_SIZE);
       const bool useCircleMask = isActiveContent && (DISPLAY_ACTIVE_MASK_CIRCLE != 0);
-      decodeUseCircleMask = useCircleMask;
+      ctx.useCircleMask = useCircleMask;
 
       if (jpegWidth != preparedGeometryWidth || useCircleMask != preparedMaskMode) {
         activeAreaPrepared[0] = false;
@@ -229,8 +308,8 @@ bool drawJpeg(const uint8_t *data, size_t len) {
       }
 
       if (isActiveContent) {
-        decodeOffsetX = LCD_ACTIVE_OFFSET;
-        decodeOffsetY = LCD_ACTIVE_OFFSET;
+        ctx.offsetX = LCD_ACTIVE_OFFSET;
+        ctx.offsetY = 0; // изображение заполняет активную область с её первой строки
         if (!activeAreaPrepared[backIdx]) {
           const uint32_t clearStart = micros();
           clearOutsideActiveArea(out, useCircleMask);
@@ -239,13 +318,14 @@ bool drawJpeg(const uint8_t *data, size_t len) {
         }
       }
       if (jpegWidth != lastLoggedWidth || jpegHeight != lastLoggedHeight ||
-          decodeUseCircleMask != lastLoggedMask) {
+          ctx.useCircleMask != lastLoggedMask) {
         Serial.printf("[Display] JPEG geometry=%dx%d offset=%d,%d mask=%d\n",
-                      jpegWidth, jpegHeight, decodeOffsetX, decodeOffsetY, decodeUseCircleMask);
+                      jpegWidth, jpegHeight, ctx.offsetX, ctx.offsetY, ctx.useCircleMask);
         lastLoggedWidth = jpegWidth;
         lastLoggedHeight = jpegHeight;
-        lastLoggedMask = decodeUseCircleMask;
+        lastLoggedMask = ctx.useCircleMask;
       }
+      jpeg.setUserPointer(&ctx);
       jpeg.setPixelType(RGB565_LITTLE_ENDIAN);
       const uint32_t jpegStart = micros();
       ok = (jpeg.decode(0, 0, 0) == 1);
@@ -253,6 +333,74 @@ bool drawJpeg(const uint8_t *data, size_t len) {
       jpeg.close();
     }
   }
+  if (ok) {
+    const uint32_t drawStart = micros();
+    esp_lcd_panel_draw_bitmap(panel_handle, 0, 0, ESP_PANEL_LCD_WIDTH, ESP_PANEL_LCD_HEIGHT, out);
+    g_drawUs = micros() - drawStart;
+    backIdx ^= 1;
+  }
+  g_decodeUs = g_openUs + g_clearUs + g_jpegUs;
+  return ok;
+}
+
+bool drawJpegSplit(const uint8_t *top, size_t topLen, const uint8_t *bottom, size_t botLen) {
+  if (!ensureFrameBuffers()) {
+    return false;
+  }
+  ensureWorker();
+  uint16_t *out = fb[backIdx];
+
+  const bool useMask = (DISPLAY_ACTIVE_MASK_CIRCLE != 0);
+  const int halfH = LCD_ACTIVE_SIZE / 2; // 240
+
+  g_openUs = 0;
+  g_clearUs = 0;
+  g_jpegUs = 0;
+  g_decodeUs = 0;
+  g_drawUs = 0;
+
+  // Геометрия split всегда 480-активная с маской — углы вне круга чистим один раз на буфер.
+  if (LCD_ACTIVE_SIZE != preparedGeometryWidth || useMask != preparedMaskMode) {
+    activeAreaPrepared[0] = false;
+    activeAreaPrepared[1] = false;
+    preparedGeometryWidth = LCD_ACTIVE_SIZE;
+    preparedMaskMode = useMask;
+  }
+  if (useMask && !activeAreaPrepared[backIdx]) {
+    const uint32_t clearStart = micros();
+    clearOutsideActiveArea(out, useMask);
+    g_clearUs = micros() - clearStart;
+    activeAreaPrepared[backIdx] = true;
+  }
+
+  // Копии половин во внутреннюю RAM (разные буферы — главный таск и воркер не пересекаются).
+  const uint8_t *srcTop = toScratch(top, topLen, &jpegScratch, &jpegScratchCap);
+  const uint8_t *srcBot = toScratch(bottom, botLen, &jpegScratchBot, &jpegScratchBotCap);
+
+  // Нижнюю половину (offsetY=240) запускаем на воркере (ядро 0).
+  g_botJob.src = srcBot;
+  g_botJob.len = botLen;
+  g_botJob.ctx = DecodeCtx{out, LCD_ACTIVE_OFFSET, halfH, useMask};
+  g_botJob.expectW = LCD_WIDTH;
+  g_botJob.expectH = halfH;
+  g_botJob.ok = false;
+  g_botJob.us = 0;
+  g_mainWaiter = xTaskGetCurrentTaskHandle();
+  xTaskNotifyGive(g_workerTask);
+
+  // Верхнюю половину (offsetY=0) декодим прямо здесь (ядро 1).
+  DecodeCtx ctxTop{out, LCD_ACTIVE_OFFSET, 0, useMask};
+  uint32_t topUs = 0;
+  const bool okTop = decodeHalf(jpeg, srcTop, topLen, ctxTop, LCD_WIDTH, halfH, &topUs);
+
+  // Ждём воркер.
+  ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+  const bool okBot = g_botJob.ok;
+
+  // jpeg_ms = стена параллельного декода (макс из половин).
+  g_jpegUs = topUs > g_botJob.us ? topUs : g_botJob.us;
+
+  const bool ok = okTop && okBot;
   if (ok) {
     const uint32_t drawStart = micros();
     esp_lcd_panel_draw_bitmap(panel_handle, 0, 0, ESP_PANEL_LCD_WIDTH, ESP_PANEL_LCD_HEIGHT, out);
@@ -301,6 +449,12 @@ void fillScreen(uint16_t /*color565*/) {}
 
 bool drawJpeg(const uint8_t * /*data*/, size_t /*len*/) {
   Serial.println("[Display] disabled — JPEG получен, но не отображён");
+  return true;
+}
+
+bool drawJpegSplit(const uint8_t * /*top*/, size_t /*topLen*/,
+                   const uint8_t * /*bottom*/, size_t /*botLen*/) {
+  Serial.println("[Display] disabled — split-JPEG получен, но не отображён");
   return true;
 }
 

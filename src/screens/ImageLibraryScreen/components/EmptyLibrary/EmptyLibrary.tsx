@@ -14,7 +14,7 @@ export function EmptyLibrary() {
       <Text style={styles.title}>Библиотека пуста</Text>
       <Text style={styles.hint}>
         Нажмите «Add image», чтобы выбрать картинку из галереи — она будет подготовлена под круглый
-        активный контент 288×288.
+        дисплей 480×480.
       </Text>
     </View>
   );

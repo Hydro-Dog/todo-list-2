@@ -150,7 +150,7 @@ export class BleDeviceTransport implements DeviceTransportWithScan {
 
   async sendAnimation(asset: ImageAsset, onProgress?: ProgressCallback): Promise<void> {
     const payload = await buildAnimationPayload(asset);
-    await this.sendPayload(payload, bleProtocol.formatMjpeg, onProgress);
+    await this.sendPayload(payload, bleProtocol.formatMjpegSplit, onProgress);
   }
 
   /**

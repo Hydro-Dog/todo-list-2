@@ -4,17 +4,17 @@
  * @example
  * import { appConfig } from '@/shared/config/appConfig';
  * const size = appConfig.displaySize; // 480
- * const activeSize = appConfig.activeContentSize; // 288
+ * const activeSize = appConfig.activeContentSize; // 480
  */
 export const appConfig = {
   /** Размер круглого дисплея устройства, px (480×480). */
   displaySize: 480,
-  /** Размер активного JPEG-контента, px. */
-  activeContentSize: 288,
+  /** Размер активного JPEG-контента, px (полное разрешение экрана). */
+  activeContentSize: 480,
   /** Масштаб активного контента относительно физического круга дисплея. */
-  activeRadiusScale: 288 / 480,
+  activeRadiusScale: 1,
   /** Смещение активного контента от края 480×480 framebuffer, px. */
-  contentOffset: 96,
+  contentOffset: 0,
   /** Качество JPEG при подготовке изображения (0–1). */
   jpegQuality: 0.85,
   /**
@@ -39,17 +39,18 @@ export const appConfig = {
     /** Качество JPEG для кадров анимации (ниже общего ради скорости JPEGDEC на ESP32-S3). */
     jpegQuality: 0.7,
     /**
-     * Масштаб промежуточного resize для снижения шумов/деталей в MJPEG-кадрах.
-     * 0.75 означает 288×288 → 216×216 → 288×288 перед сохранением JPEG.
+     * Масштаб промежуточного resize для снижения шумов/деталей.
+     * `1` — отключено: на полном 480×480 сглаживание избыточно режет детали.
      */
-    detailReductionScale: 0.75,
+    detailReductionScale: 1,
     /** Верхний предел числа кадров, синхронизирован с firmware MAX_FRAMES. */
     maxFrames: 120,
     /**
-     * Байтовый бюджет контейнера. Нарезка останавливается, как только сумма кадров
-     * достигает предела — чтобы контейнер гарантированно влез в PSRAM прошивки
-     * (firmware MAX_IMAGE_BYTES = 2 МБ; держим запас).
+     * Байтовый бюджет split-контейнера (сумма обеих половин всех кадров). Нарезка
+     * останавливается при достижении предела, чтобы контейнер влез в PSRAM прошивки.
+     * Согласован с firmware MAX_IMAGE_BYTES = 3 МБ (пик PSRAM = 2×бюджет + фреймбуферы);
+     * держим запас под заголовок/CRC.
      */
-    maxPayloadBytes: 1_900_000,
+    maxPayloadBytes: 2_800_000,
   },
 } as const;

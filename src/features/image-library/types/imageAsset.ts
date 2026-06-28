@@ -5,14 +5,13 @@ export type AssetKind = 'image' | 'animation';
 
 /**
  * Ассет локальной библиотеки: картинка или анимация.
- * Хранится уже подготовленная под устройство версия (новые ассеты — 288×288 JPEG,
- * legacy-ассеты могут быть 480×480 JPEG).
- * Для анимации кадры лежат отдельными файлами в `framesDir`, а `localUri` —
- * постер (кадр 0) для превью/карточки. Контейнер MJPEG собирается при отправке.
+ * Хранится уже подготовленная под устройство версия (480×480 JPEG).
+ * Для анимации кадры лежат отдельными файлами в `framesDir` (по две половины на кадр),
+ * а `localUri` — постер для превью/карточки. Split-контейнер собирается при отправке.
  *
  * @example
  * // картинка
- * const img: ImageAsset = { id, name, localUri, width: 288, height: 288, createdAt };
+ * const img: ImageAsset = { id, name, localUri, width: 480, height: 480, createdAt };
  * // анимация
  * const anim: ImageAsset = { ...img, kind: 'animation', framesDir, frameCount: 30, fps: 30 };
  */

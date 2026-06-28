@@ -18,7 +18,7 @@ function uint16ToLeBytes(value: number): Uint8Array {
  * Это полезная нагрузка с `format=MJPEG`; CRC32 устройство считает по всему контейнеру.
  * Размеры JPEG-кадра не пишутся в контейнер — прошивка определяет их через JPEGDEC.
  *
- * @param frames Кадры в порядке воспроизведения (новые — 288×288 JPEG, legacy — 480×480 JPEG).
+ * @param frames Кадры в порядке воспроизведения (JPEG; для анимации используется split-формат).
  * @param fps Частота воспроизведения, кадр/с (1–255).
  *
  * @example
@@ -31,5 +31,42 @@ export function buildMjpegContainer(frames: Uint8Array[], fps: number): Uint8Arr
     uint16ToLeBytes(frames.length),
   );
   const framed = frames.map((frame) => concatBytes(uint32ToLeBytes(frame.length), frame));
+  return concatBytes(header, ...framed);
+}
+
+/** Одна пара половин кадра (верх/низ) для split-контейнера. */
+export interface SplitFrame {
+  /** Верхняя половина 480×240, JPEG-байты. */
+  top: Uint8Array;
+  /** Нижняя половина 480×240, JPEG-байты. */
+  bottom: Uint8Array;
+}
+
+/**
+ * Собирает split-MJPEG-контейнер (format=FMT_MJPEG_SPLIT): заголовок
+ * `[version:u8, fps:u8, frameCount:u16le]` + по кадру `[topSize:u32le, top, botSize:u32le, bottom]`.
+ * Прошивка декодирует половины параллельно на двух ядрах ради 25 fps на 480×480.
+ * CRC32 устройство считает по всему контейнеру.
+ *
+ * @param frames Пары половин в порядке воспроизведения.
+ * @param fps Частота воспроизведения, кадр/с (1–255).
+ *
+ * @example
+ * const payload = buildMjpegSplitContainer([{ top: t0, bottom: b0 }], 25);
+ * // payload: Uint8Array — отправляется с format=FMT_MJPEG_SPLIT
+ */
+export function buildMjpegSplitContainer(frames: SplitFrame[], fps: number): Uint8Array {
+  const header = concatBytes(
+    new Uint8Array([MJPEG_VERSION, Math.max(1, Math.min(255, Math.round(fps)))]),
+    uint16ToLeBytes(frames.length),
+  );
+  const framed = frames.map((frame) =>
+    concatBytes(
+      uint32ToLeBytes(frame.top.length),
+      frame.top,
+      uint32ToLeBytes(frame.bottom.length),
+      frame.bottom,
+    ),
+  );
   return concatBytes(header, ...framed);
 }

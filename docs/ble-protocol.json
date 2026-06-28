@@ -1,6 +1,6 @@
 {
   "$schema_note": "Машиночитаемая спецификация BLE-протокола передачи изображения на Smart Emblem (ESP32-S3, физический дисплей 480x480). Источник истины для прошивки и приложения. Значения продублированы в src/shared/config/bleConfig.ts — менять синхронно.",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "device": {
     "mcu": "ESP32-S3",
     "display": {
@@ -8,12 +8,12 @@
       "width": 480,
       "height": 480,
       "activeContent": {
-        "width": 288,
-        "height": 288,
-        "offsetX": 96,
-        "offsetY": 96,
-        "radiusScale": 0.6,
-        "description": "Новый профиль контента: JPEG 288x288 центрируется в framebuffer 480x480 и маскируется кругом радиуса 144. Legacy JPEG 480x480 продолжает поддерживаться."
+        "width": 480,
+        "height": 480,
+        "offsetX": 0,
+        "offsetY": 0,
+        "radiusScale": 1,
+        "description": "Контент на весь экран: JPEG 480x480 маскируется кругом радиуса 240. Анимация передаётся split-форматом (format=0x05): каждый кадр — две половины 480x240, которые прошивка декодирует параллельно на двух ядрах ради 25 fps."
       }
     },
     "advertising": {
@@ -57,7 +57,7 @@
         { "offset": 0, "size": 1, "type": "u8", "name": "cmd", "value": "0x01" },
         { "offset": 1, "size": 4, "type": "u32le", "name": "payloadSize", "description": "Размер изображения в байтах" },
         { "offset": 5, "size": 4, "type": "u32le", "name": "crc32", "description": "CRC32 (IEEE 802.3, полином 0xEDB88320) всей полезной нагрузки" },
-        { "offset": 9, "size": 1, "type": "u8", "name": "format", "description": "Формат полезной нагрузки", "values": { "0x01": "JPEG (одиночный кадр)", "0x04": "MJPEG (контейнер кадров, зацикленная анимация)" } }
+        { "offset": 9, "size": 1, "type": "u8", "name": "format", "description": "Формат полезной нагрузки", "values": { "0x01": "JPEG (одиночный кадр 480x480)", "0x04": "MJPEG (один JPEG на кадр, зацикленная анимация)", "0x05": "MJPEG_SPLIT (две половины 480x240 на кадр, параллельный декод)" } }
       ]
     },
     "DATA_CHUNK": {
@@ -116,13 +116,13 @@
       "4. Приложение пишет START в control (write with response)",
       "5. Приложение пишет чанки payload в data (write without response), размер чанка = MTU-3",
       "6. Приложение пишет END в control",
-      "7. Устройство сверяет размер и CRC32; при format=JPEG показывает кадр, при format=MJPEG запускает зацикленное воспроизведение",
+      "7. Устройство сверяет размер и CRC32; при format=JPEG показывает кадр, при format=MJPEG/MJPEG_SPLIT запускает зацикленное воспроизведение",
       "8. Устройство сохраняет контент во flash (переживает перезагрузку) и шлёт ACK [0xA0, status] через notify; таймаут на стороне приложения — 7000 мс",
       "9. Любая команда START сбрасывает незавершённую предыдущую передачу"
     ]
   },
   "mjpegContainer": {
-    "description": "Полезная нагрузка при format=0x04 (MJPEG): зацикленная анимация из JPEG-кадров. Новые кадры готовятся как 288x288 active-content JPEG; legacy 480x480 кадры продолжают поддерживаться. CRC32 в START считается по всему контейнеру.",
+    "description": "Полезная нагрузка при format=0x04 (MJPEG): зацикленная анимация, один JPEG на кадр. Прошивка поддерживает формат, но приложение анимацию шлёт split-форматом 0x05 (см. mjpegSplitContainer). CRC32 в START считается по всему контейнеру.",
     "endianness": "little-endian",
     "header": [
       { "offset": 0, "size": 1, "type": "u8", "name": "version", "value": "0x01" },
@@ -131,7 +131,23 @@
     ],
     "frame": [
       { "size": 4, "type": "u32le", "name": "frameSize", "description": "Размер JPEG-кадра в байтах" },
-      { "size": "frameSize", "type": "bytes", "name": "jpeg", "description": "JPEG-кадр 288x288 active-content или legacy 480x480; размеры определяются JPEG-декодером, в контейнере не дублируются" }
+      { "size": "frameSize", "type": "bytes", "name": "jpeg", "description": "JPEG-кадр; размеры определяются JPEG-декодером, в контейнере не дублируются" }
+    ],
+    "note": "Кадры идут подряд сразу после заголовка, в порядке воспроизведения; устройство крутит их по кругу с задержкой 1000/fps мс."
+  },
+  "mjpegSplitContainer": {
+    "description": "Полезная нагрузка при format=0x05 (MJPEG_SPLIT): зацикленная анимация, где каждый кадр разрезан на верхнюю и нижнюю половины 480x240. Прошивка декодирует половины параллельно на двух ядрах ESP32-S3 (верх — строки 0..239, низ — 240..479) ради 25 fps на полном 480x480. CRC32 в START считается по всему контейнеру.",
+    "endianness": "little-endian",
+    "header": [
+      { "offset": 0, "size": 1, "type": "u8", "name": "version", "value": "0x01" },
+      { "offset": 1, "size": 1, "type": "u8", "name": "fps", "description": "Частота воспроизведения, кадр/с" },
+      { "offset": 2, "size": 2, "type": "u16le", "name": "frameCount", "description": "Число кадров" }
+    ],
+    "frame": [
+      { "size": 4, "type": "u32le", "name": "topSize", "description": "Размер JPEG верхней половины в байтах" },
+      { "size": "topSize", "type": "bytes", "name": "topJpeg", "description": "JPEG верхней половины 480x240 (строки 0..239)" },
+      { "size": 4, "type": "u32le", "name": "bottomSize", "description": "Размер JPEG нижней половины в байтах" },
+      { "size": "bottomSize", "type": "bytes", "name": "bottomJpeg", "description": "JPEG нижней половины 480x240 (строки 240..479)" }
     ],
     "note": "Кадры идут подряд сразу после заголовка, в порядке воспроизведения; устройство крутит их по кругу с задержкой 1000/fps мс."
   },

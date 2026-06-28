@@ -21,7 +21,7 @@ export interface PreparedAnimation {
 
 /**
  * Сервис подготовки зацикленной анимации из видео: вырезает кадры по таймстампам
- * (`expo-video-thumbnails`), готовит каждый под устройство (288×288 JPEG) и
+ * (`expo-video-thumbnails`), режет каждый на две половины 480×240 (split, параллельный декод) и
  * сохраняет файлами. ffmpeg не нужен. Длительность/fps/число кадров ограничены
  * `appConfig.animation`, чтобы заливка по BLE оставалась короткой.
  *
@@ -70,22 +70,37 @@ export const animationProcessingService = {
     const distinct = new Set<number>(); // контроль реальной нарезки (дубли = keyframe-проблема)
     for (let i = 0; i < times.length; i++) {
       const frame = await extractFrameAtTime(videoUri, times[i]);
-      const processed = await imageProcessingService.prepareForDevice(
+      // Кадр режется на две половины 480×240 — прошивка декодит их параллельно на двух ядрах.
+      const split = await imageProcessingService.prepareSplitForDevice(
         frame.uri,
         frame.width,
         frame.height,
         appConfig.animation.jpegQuality,
         { detailReductionScale },
       );
-      const frameUri = await fileStorageService.saveAnimationFrame(processed.uri, animId, i);
+      const topUri = await fileStorageService.saveAnimationFrame(split.top.uri, animId, i, 'top');
+      const botUri = await fileStorageService.saveAnimationFrame(
+        split.bottom.uri,
+        animId,
+        i,
+        'bottom',
+      );
 
-      const bytes = await fileStorageService.readImageBytes(frameUri);
-      totalBytes += bytes.length;
-      distinct.add(crc32(bytes));
+      const topBytes = await fileStorageService.readImageBytes(topUri);
+      const botBytes = await fileStorageService.readImageBytes(botUri);
+      totalBytes += topBytes.length + botBytes.length;
+      distinct.add(crc32(topBytes) ^ crc32(botBytes));
       savedCount = i + 1;
 
       if (i === 0) {
-        posterUri = frameUri;
+        // Постер карточки — отдельный полный кадр 480×480 (для превью, не уходит на устройство).
+        const poster = await imageProcessingService.prepareForDevice(
+          frame.uri,
+          frame.width,
+          frame.height,
+          appConfig.jpegQuality,
+        );
+        posterUri = await fileStorageService.saveAnimationFrame(poster.uri, animId, i);
       }
       onProgress?.(Math.round(((i + 1) / times.length) * 100));
 
