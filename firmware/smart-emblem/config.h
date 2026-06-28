@@ -39,9 +39,10 @@
 // 0 = дисплей полностью выключен (код GFX не компилируется — для отладки BLE);
 // 1 = дисплей включён.
 #define ENABLE_DISPLAY 1
-// 1 = S3-оптимизированный декодер esp_new_jpeg (vendored esp-adf-libs, быстрее);
-// 0 = фоллбэк на JPEGDEC (если esp_new_jpeg не слинковался с ядром).
-#define USE_ESP_NEW_JPEG 1
+// Замер на железе: esp_new_jpeg=77мс/12fps ПРОТИВ JPEGDEC=50мс/18fps — JPEGDEC быстрее.
+// Поэтому по умолчанию 0 (JPEGDEC). esp_new_jpeg оставлен за флагом (линкуется, декодит
+// корректно, но на S3 для baseline 480x480 не быстрее; может пригодиться на P4/с тюнингом).
+#define USE_ESP_NEW_JPEG 0
 #define LCD_WIDTH  480
 #define LCD_HEIGHT 480
 
