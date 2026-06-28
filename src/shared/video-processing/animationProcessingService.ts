@@ -43,8 +43,15 @@ export const animationProcessingService = {
     animId: string,
     onProgress?: PrepareProgressCallback,
   ): Promise<PreparedAnimation> {
-    const { maxCaptureFps, maxDurationMs, maxFrames, maxPayloadBytes } = appConfig.animation;
+    const {
+      detailReductionScale,
+      maxCaptureFps,
+      maxDurationMs,
+      maxFrames,
+      maxPayloadBytes,
+    } = appConfig.animation;
     const captureFps = maxCaptureFps;
+    const detailReductionSize = Math.round(appConfig.activeContentSize * detailReductionScale);
     const effectiveDuration = Math.min(durationMs > 0 ? durationMs : maxDurationMs, maxDurationMs);
     const stepMs = 1000 / captureFps;
 
@@ -68,6 +75,7 @@ export const animationProcessingService = {
         frame.width,
         frame.height,
         appConfig.animation.jpegQuality,
+        { detailReductionScale },
       );
       const frameUri = await fileStorageService.saveAnimationFrame(processed.uri, animId, i);
 
@@ -95,6 +103,7 @@ export const animationProcessingService = {
     console.log(
       `[Anim] ИТОГО: target=${appConfig.activeContentSize}×${appConfig.activeContentSize}, ` +
         `fps=${captureFps}, quality=${appConfig.animation.jpegQuality}, ` +
+        `detailReduction=${detailReductionScale}, preResize=${detailReductionSize}×${detailReductionSize}, ` +
         `кадров=${savedCount}, уникальных=${distinct.size}, ` +
         `total≈${Math.round(totalBytes / 1024)}КБ, avg=${avgBytes}Б, ` +
         `длительность≈${(savedCount / captureFps).toFixed(1)}с`,

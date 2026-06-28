@@ -38,6 +38,11 @@ export const appConfig = {
     maxDurationMs: 8000,
     /** Качество JPEG для кадров анимации (ниже общего ради скорости JPEGDEC на ESP32-S3). */
     jpegQuality: 0.7,
+    /**
+     * Масштаб промежуточного resize для снижения шумов/деталей в MJPEG-кадрах.
+     * 0.75 означает 288×288 → 216×216 → 288×288 перед сохранением JPEG.
+     */
+    detailReductionScale: 0.75,
     /** Верхний предел числа кадров, синхронизирован с firmware MAX_FRAMES. */
     maxFrames: 120,
     /**
