@@ -11,10 +11,26 @@
 #include "esp_heap_caps.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#if __has_include("esp_cache.h")
+#include "esp_cache.h"
+#define HAS_ESP_CACHE 1
+#endif
 #include "I2C_Driver.h"
 #include "TCA9554PWR.h"
 #include "Display_ST7701.h"
 #include <JPEGDEC.h>
+
+// Сбрасывает кэш данных в PSRAM (cache→memory) для региона фреймбуфера. Нужно при
+// параллельном split-декоде: ядро-писатель должно вытолкнуть свои строки в PSRAM,
+// иначе RGB-DMA сканирует устаревшие данные (видимое «ломание» половины кадра).
+static inline void flushFramebufferCache(void *addr, size_t bytes) {
+#if HAS_ESP_CACHE
+  esp_cache_msync(addr, bytes, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
+#else
+  (void)addr;
+  (void)bytes;
+#endif
+}
 
 namespace display {
 
@@ -206,6 +222,10 @@ static void decodeWorker(void *) {
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
     g_botJob.ok = decodeHalf(jpegBot, g_botJob.src, g_botJob.len, g_botJob.ctx,
                              g_botJob.expectW, g_botJob.expectH, &g_botJob.us);
+    // Вытолкнуть строки нижней половины из кэша ЭТОГО ядра в PSRAM до того, как
+    // главный таск сделает draw_bitmap (иначе панель увидит устаревшую нижнюю половину).
+    flushFramebufferCache(g_botJob.ctx.target,
+                          (size_t)ESP_PANEL_LCD_WIDTH * ESP_PANEL_LCD_HEIGHT * sizeof(uint16_t));
     if (g_mainWaiter) xTaskNotifyGive(g_mainWaiter);
   }
 }
@@ -398,6 +418,8 @@ bool drawJpegSplit(const uint8_t *top, size_t topLen, const uint8_t *bottom, siz
   g_mainWaiter = xTaskGetCurrentTaskHandle();
   xTaskNotifyGive(g_workerTask);
   okTop = decodeHalf(jpeg, srcTop, topLen, ctxTop, LCD_WIDTH, halfH, &topUs);
+  // Вытолкнуть верхнюю половину из кэша ЭТОГО ядра в PSRAM (воркер уже сбросил нижнюю).
+  flushFramebufferCache(out, (size_t)ESP_PANEL_LCD_WIDTH * ESP_PANEL_LCD_HEIGHT * sizeof(uint16_t));
   ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
   okBot = g_botJob.ok;
   botUs = g_botJob.us;
