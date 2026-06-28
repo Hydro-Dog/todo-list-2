@@ -8,22 +8,24 @@
 
 #if ENABLE_DISPLAY
 
-#include <JPEGDEC.h>
 #include "esp_heap_caps.h"
 #include "I2C_Driver.h"
 #include "TCA9554PWR.h"
 #include "Display_ST7701.h"
 
-namespace display {
+#if USE_ESP_NEW_JPEG
+#include "esp_jpeg_dec.h" // S3-оптимизированный декодер (vendored esp-adf-libs)
+#else
+#include <JPEGDEC.h>      // фоллбэк-декодер (bitbank2)
+#endif
 
-static JPEGDEC jpeg;
+namespace display {
 
 // Двойная буферизация: панель владеет двумя фреймбуферами (num_fbs=2). Декодируем
 // кадр в ЗАДНИЙ (невидимый) буфер, затем draw_bitmap с его указателем = своп без
 // копии. Это убирает отдельный draw (~100мс) — ключ к fps на RGB-панели.
 static uint16_t *fb[2] = {nullptr, nullptr};
-static int backIdx = 1;        // в какой буфер сейчас декодируем (изначально не тот, что на экране)
-static uint16_t *decodeTarget = nullptr; // цель текущего декода (для onJpegDraw)
+static int backIdx = 1; // в какой буфер сейчас декодируем (изначально не тот, что на экране)
 
 // Scratch во внутренней RAM: декод из internal RAM заметно быстрее, чем из PSRAM.
 static uint8_t *jpegScratch = nullptr;
@@ -34,6 +36,35 @@ static const size_t INTERNAL_SCRATCH_MAX = 96 * 1024;
 // Тайминги последнего кадра, мкс (для измерения fps).
 static uint32_t g_decodeUs = 0;
 static uint32_t g_drawUs = 0;
+
+#if USE_ESP_NEW_JPEG
+// Хэндл декодера esp_new_jpeg (open один раз, переиспользуем на все кадры).
+static jpeg_dec_handle_t g_dec = nullptr;
+
+// Декодирует весь JPEG прямо в outbuf (RGB565 LE). outbuf — фреймбуфер (≥16-байт выровнен).
+static bool decodeEspNewJpeg(const uint8_t *src, size_t len, uint16_t *outbuf) {
+  if (!g_dec) {
+    jpeg_dec_config_t cfg = {};
+    cfg.output_type = JPEG_PIXEL_FORMAT_RGB565_LE; // если цвета не те — RGB565_BE
+    if (jpeg_dec_open(&cfg, &g_dec) != JPEG_ERR_OK || !g_dec) {
+      Serial.println("[JPEG] esp_new_jpeg open failed");
+      g_dec = nullptr;
+      return false;
+    }
+  }
+  jpeg_dec_io_t io = {};
+  io.inbuf = const_cast<uint8_t *>(src);
+  io.inbuf_len = (int)len;
+  jpeg_dec_header_info_t hdr = {};
+  if (jpeg_dec_parse_header(g_dec, &io, &hdr) != JPEG_ERR_OK) {
+    return false;
+  }
+  io.outbuf = (uint8_t *)outbuf;
+  return jpeg_dec_process(g_dec, &io) == JPEG_ERR_OK;
+}
+#else
+static uint16_t *decodeTarget = nullptr; // цель текущего декода (для onJpegDraw)
+static JPEGDEC jpeg;
 
 // Колбэк JPEGDEC: копируем декодированный блок в задний фреймбуфер (decodeTarget).
 static int onJpegDraw(JPEGDRAW *block) {
@@ -48,6 +79,7 @@ static int onJpegDraw(JPEGDRAW *block) {
   }
   return 1; // продолжать
 }
+#endif
 
 // Получает указатели обоих фреймбуферов панели (после LCD_Init).
 static bool ensureFrameBuffers() {
@@ -107,7 +139,7 @@ bool drawJpeg(const uint8_t *data, size_t len) {
   if (!ensureFrameBuffers()) {
     return false;
   }
-  decodeTarget = fb[backIdx]; // декодируем в задний (невидимый) буфер
+  uint16_t *out = fb[backIdx]; // декодируем в задний (невидимый) буфер
 
   // Декодируем из внутренней RAM, если кадр влезает в scratch (быстрее, чем из PSRAM).
   const uint8_t *src = data;
@@ -124,20 +156,25 @@ bool drawJpeg(const uint8_t *data, size_t len) {
   }
 
   const uint32_t t0 = micros();
-  if (!jpeg.openRAM(const_cast<uint8_t *>(src), len, onJpegDraw)) {
-    return false;
+#if USE_ESP_NEW_JPEG
+  const bool ok = decodeEspNewJpeg(src, len, out);
+#else
+  decodeTarget = out;
+  bool ok = false;
+  if (jpeg.openRAM(const_cast<uint8_t *>(src), len, onJpegDraw)) {
+    jpeg.setPixelType(RGB565_LITTLE_ENDIAN); // BIG↔LITTLE если цвета не те
+    ok = (jpeg.decode(0, 0, 0) == 1);
+    jpeg.close();
   }
-  jpeg.setPixelType(RGB565_LITTLE_ENDIAN); // порядок байт RGB565 (BIG↔LITTLE если цвета не те)
-  const int ok = jpeg.decode(0, 0, 0);
-  jpeg.close();
+#endif
   const uint32_t t1 = micros();
   // Своп: указатель совпадает с фреймбуфером панели → без копии, ждём vsync.
-  esp_lcd_panel_draw_bitmap(panel_handle, 0, 0, ESP_PANEL_LCD_WIDTH, ESP_PANEL_LCD_HEIGHT, fb[backIdx]);
+  esp_lcd_panel_draw_bitmap(panel_handle, 0, 0, ESP_PANEL_LCD_WIDTH, ESP_PANEL_LCD_HEIGHT, out);
   backIdx ^= 1; // следующий кадр — в другой буфер
   const uint32_t t2 = micros();
   g_decodeUs = t1 - t0;
   g_drawUs = t2 - t1;
-  return ok == 1;
+  return ok;
 }
 
 void frameTimingMicros(uint32_t &decodeOut, uint32_t &drawOut) {

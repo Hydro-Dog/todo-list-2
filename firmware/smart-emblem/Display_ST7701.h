@@ -32,6 +32,8 @@ extern uint8_t LCD_Backlight;
 
 #define ESP_PANEL_LCD_WIDTH                       (480)
 #define ESP_PANEL_LCD_HEIGHT                      (480)
+// Дефолт Waveshare. Эксперимент со снижением до 16 МГц не дал выигрыша по decode
+// (~50мс не изменились) → узкое место не шина PSRAM, а сама распаковка JPEG на CPU.
 #define ESP_PANEL_LCD_RGB_TIMING_FREQ_HZ          (30 * 1000 * 1000)
 #define ESP_PANEL_LCD_RGB_TIMING_HPW              (8)
 #define ESP_PANEL_LCD_RGB_TIMING_HBP              (10)

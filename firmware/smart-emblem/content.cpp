@@ -182,6 +182,9 @@ void tick() {
     if (!jpegDrawn) {
       display::drawJpeg(activeBuf, activeLen);
       jpegDrawn = true;
+      uint32_t decodeUs = 0, drawUs = 0;
+      display::frameTimingMicros(decodeUs, drawUs);
+      Serial.printf("[JPEG] decode_ms=%lu draw_ms=%lu\n", decodeUs / 1000, drawUs / 1000);
     }
   } else if (activeType == TYPE_MJPEG && frameCount > 0) {
     const uint32_t intervalMs = 1000u / (fps ? fps : 10);
